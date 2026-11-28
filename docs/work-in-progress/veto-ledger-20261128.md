@@ -35,3 +35,7 @@ Workflow 46142118882 at 7cb00c6: six regression scenarios passed, Release build 
 ## Runtime integration increment
 
 CI 46144755796: eight regression scenarios passed, build successful with zero errors. Runtime candidate replaces legacy schedule/keep request repository writes with ledger operations, claims each deletion before side effects, exports the ledger and excludes removal state from online backup import. The legacy KeepRequest route reports a suspension using the historical AutoCancelled field for compatibility. Runtime candidate is not approved for deployment: admin review routes, UI, permissions and duplicate/parent-child removal review remain incomplete. Online backup import deliberately leaves removal state unchanged; offline recovery procedure still required. CI pending for this increment.
+
+## Administrative API increment
+
+Runtime CI 46145022923 at 123a523 succeeded. Added identified-user own-history and administrator open/resolved/all history endpoints; explicit review decision by veto ID and revision. KeepRequest accepts optional comment, schedule ID and revision as query parameters (legacy no-body callers remain accepted); scheduled list and submissions apply Jellyfin library visibility. Admin approval of normal deletion requests now returns conflict on vetoed schedules. No API keys without an identified user for new review endpoints. UI, deletion scope interactions, runtime authorization integration tests and recovery remain open. No deployment approval.

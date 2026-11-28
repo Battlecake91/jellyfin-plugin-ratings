@@ -4218,7 +4218,13 @@ namespace Jellyfin.Plugin.Ratings.Api
 
                 // Check if current user is admin
                 var user = _userManager.GetUserById(userId);
-                var isAdmin = user?.HasPermission(PermissionKind.IsAdministrator) ?? false;
+                if (user == null) return Unauthorized("User not found");
+                var isAdmin = user.HasPermission(PermissionKind.IsAdministrator);
+                if (!isAdmin)
+                {
+                    var visible = VisibleItemIds(userId, deletions.Select(d => d.ItemId));
+                    deletions = deletions.Where(d => visible.Contains(d.ItemId)).ToList();
+                }
 
                 // Build response with keep request info
                 var result = deletions.Select(d => new
@@ -4258,7 +4264,8 @@ namespace Jellyfin.Plugin.Ratings.Api
         /// <returns>Result of the keep request.</returns>
         [HttpPost("KeepRequest/{itemId}")]
         [Authorize]
-        public async Task<ActionResult<object>> SubmitKeepRequest([FromRoute] [Required] Guid itemId)
+        public async Task<ActionResult<object>> SubmitKeepRequest([FromRoute] [Required] Guid itemId,
+            [FromQuery] string? comment = null, [FromQuery] Guid? scheduleId = null, [FromQuery] int? revision = null)
         {
             try
             {
@@ -4284,8 +4291,14 @@ namespace Jellyfin.Plugin.Ratings.Api
 
                 var user = _userManager.GetUserById(userId);
                 if (user == null) return Unauthorized("User not found");
+                if (!VisibleItemIds(userId, new[] { itemId }).Contains(itemId))
+                    return NotFound("Item not found");
+                if (comment?.Length > 2000) return BadRequest("Comment exceeds 2000 characters");
+                if (scheduleId.HasValue != revision.HasValue) return BadRequest("Schedule ID and revision must be supplied together");
+                if (scheduleId.HasValue && (scheduleId.Value != deletion.Id || revision != deletion.Revision))
+                    return Conflict("Stale removal generation");
                 var veto = _repository.RemovalLedger.Submit(deletion.Id, deletion.Revision,
-                    userId, user.Username, null, DateTimeOffset.UtcNow);
+                    userId, user.Username, comment, DateTimeOffset.UtcNow);
                 return Ok(new { Success = true, Message = "Veto recorded. Deletion suspended pending review.",
                     AutoCancelled = true, State = RemovalState.Vetoed, VetoId = veto.Id,
                     KeepRequestCount = _repository.GetKeepRequestCount(itemId) });
@@ -4298,6 +4311,76 @@ namespace Jellyfin.Plugin.Ratings.Api
             {
                 _logger.LogError(ex, "Error submitting keep request for item {ItemId}", itemId);
                 return StatusCode(500, "Internal server error");
+            }
+        }
+
+        /// <summary>Returns the authenticated user's veto history, including resolved records.</summary>
+        [HttpGet("Vetoes/Mine")]
+        [Authorize]
+        public async Task<ActionResult> GetMyVetoes()
+        {
+            var userId = await GetAuthenticatedUserIdAsync().ConfigureAwait(false);
+            if (userId == Guid.Empty || _userManager.GetUserById(userId) == null)
+                return Unauthorized("User not authenticated");
+            return Ok(_repository.RemovalLedger.Vetoes().Where(v => v.UserId == userId)
+                .OrderByDescending(v => v.RequestedAt));
+        }
+
+        /// <summary>Returns open or historical vetoes to an identified administrator.</summary>
+        [HttpGet("Vetoes")]
+        [Authorize]
+        public async Task<ActionResult> GetVetoes([FromQuery] string status = "open")
+        {
+            var userId = await GetAuthenticatedUserIdAsync().ConfigureAwait(false);
+            var user = userId == Guid.Empty ? null : _userManager.GetUserById(userId);
+            if (user == null) return Unauthorized("Administrator user required");
+            if (!user.HasPermission(PermissionKind.IsAdministrator)) return Forbid();
+            var records = _repository.RemovalLedger.Vetoes().AsEnumerable();
+            switch (status.ToLowerInvariant())
+            {
+                case "open": records = records.Where(v => v.Decision == null); break;
+                case "resolved": records = records.Where(v => v.Decision != null); break;
+                case "all": break;
+                default: return BadRequest("Status must be open, resolved or all");
+            }
+            return Ok(records.OrderByDescending(v => v.RequestedAt));
+        }
+
+        /// <summary>Administrative decision for an entire open review generation.</summary>
+        public sealed class ResolveVetoRequest
+        {
+            public VetoDecision? Decision { get; set; }
+            public int Revision { get; set; }
+            public DateTimeOffset? NewDeleteAt { get; set; }
+            public string? Comment { get; set; }
+        }
+
+        [HttpPost("Vetoes/{id}/Resolve")]
+        [Authorize]
+        public async Task<ActionResult> ResolveVeto([FromRoute] Guid id, [FromBody] ResolveVetoRequest request)
+        {
+            var userId = await GetAuthenticatedUserIdAsync().ConfigureAwait(false);
+            var user = userId == Guid.Empty ? null : _userManager.GetUserById(userId);
+            if (user == null) return Unauthorized("Administrator user required");
+            if (!user.HasPermission(PermissionKind.IsAdministrator)) return Forbid();
+            if (request == null || !request.Decision.HasValue || request.Revision < 1 || request.Comment?.Length > 2000)
+                return BadRequest("Decision, revision and a comment of at most 2000 characters required");
+            var veto = _repository.RemovalLedger.Vetoes().SingleOrDefault(v => v.Id == id);
+            if (veto == null) return NotFound("Veto not found");
+            if (veto.Decision != null || veto.Revision != request.Revision)
+                return Conflict("Veto already resolved or stale revision");
+            try
+            {
+                var result = _repository.RemovalLedger.Resolve(veto.ScheduleId, request.Revision,
+                    request.Decision.Value, userId, user.Username, request.Comment, request.NewDeleteAt, DateTimeOffset.UtcNow);
+                return Ok(result);
+            }
+            catch (RemovalConflictException ex) { return Conflict(ex.Message); }
+            catch (ArgumentException ex) { return BadRequest(ex.Message); }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Error resolving veto {VetoId}", id);
+                return StatusCode(500, "Failed to persist decision");
             }
         }
 
@@ -4590,6 +4673,10 @@ namespace Jellyfin.Plugin.Ratings.Api
 
                     return Ok(result);
                 }
+            }
+            catch (RemovalConflictException ex)
+            {
+                return Conflict(ex.Message);
             }
             catch (Exception ex)
             {
