@@ -51,3 +51,7 @@ UI CI 46145482814 succeeded. Added Linux directory fsync after atomic replacemen
 ## Rollout gate
 
 Added EnableScheduledRemovalExecution, default false even for existing XML configurations lacking the field. Scheduling, veto and review remain usable with the worker disabled. The setting does not disable explicitly requested duplicate removal; do not use that feature during initial acceptance. Admin/RemovalSchedules exposes all schedule states, including failed and executing, and the execution flag. CI uploads the exact candidate DLL named by commit SHA, not a release. Offline recovery/rollback and isolated acceptance procedure added. No native service changes made.
+
+## Isolated acceptance automation
+
+CI 46145762653 at 3bea587: ten regression scenarios passed; build succeeded with zero errors; JavaScript syntax passed; candidate artifact 15263956097 uploaded. Added separate GitHub-hosted integration workflow with fresh Jellyfin 10.11.11, synthetic read-only media, loopback binding and real admin/viewer sessions. It tests scheduling, veto, authorization, duplicate rejection, restart, stale revisions and explicit decisions. This first integration suite intentionally keeps physical execution disabled and does not test browser interactions or actual deletion. Workflow results pending; startup/API assumptions must be verified against the actual runner. No production access.

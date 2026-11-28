@@ -1,0 +1,59 @@
+name: Isolated Jellyfin acceptance
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - 'feature/persistent-veto-system-*'
+
+permissions:
+  contents: read
+
+jobs:
+  acceptance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      RATINGS_CI_STATE: ${{ runner.temp }}/ratings-ci-state.json
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '9.0.x'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Build candidate
+        run: dotnet build Jellyfin.Plugin.Ratings.csproj -c Release -p:RequireMinification=true
+      - name: Prepare synthetic media and isolated server
+        run: |
+          mkdir -p "$RUNNER_TEMP/ratings-ci/config/plugins/Ratings_1.0.400.0" "$RUNNER_TEMP/ratings-ci/cache" "$RUNNER_TEMP/ratings-ci/media"
+          cp bin/Release/net9.0/Jellyfin.Plugin.Ratings.dll "$RUNNER_TEMP/ratings-ci/config/plugins/Ratings_1.0.400.0/"
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg
+          ffmpeg -hide_banner -loglevel error -f lavfi -i color=c=black:s=320x240:r=24 -t 2 -c:v libx264 -pix_fmt yuv420p "$RUNNER_TEMP/ratings-ci/media/RatingsSynthetic.mp4"
+          docker run -d --name ratings-acceptance --user "$(id -u):$(id -g)" -p 127.0.0.1:18096:8096 \
+            -v "$RUNNER_TEMP/ratings-ci/config:/config" \
+            -v "$RUNNER_TEMP/ratings-ci/cache:/cache" \
+            -v "$RUNNER_TEMP/ratings-ci/media:/media:ro" \
+            jellyfin/jellyfin:10.11.11
+      - name: Run authenticated API acceptance
+        run: python3 tests/integration/jellyfin_veto_acceptance.py
+      - name: Restart isolated instance
+        run: docker restart ratings-acceptance
+      - name: Check restart and administrative decisions
+        run: python3 tests/integration/jellyfin_veto_acceptance.py after-restart
+      - name: Verify synthetic file retained
+        run: test -s "$RUNNER_TEMP/ratings-ci/media/RatingsSynthetic.mp4"
+      - name: Collect isolated server logs
+        if: always()
+        run: docker logs ratings-acceptance > "$RUNNER_TEMP/ratings-ci-server.log" 2>&1
+      - name: Upload server logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: isolated-jellyfin-logs
+          path: ${{ runner.temp }}/ratings-ci-server.log
+      - name: Remove isolated instance
+        if: always()
+        run: docker rm -f ratings-acceptance
