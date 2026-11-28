@@ -58,6 +58,54 @@ namespace Jellyfin.Plugin.Ratings.Data
             Validate(_data);
         }
 
+        /// <summary>
+        /// Open the authoritative ledger, or import the legacy files exactly once.
+        /// Legacy files are retained untouched for inspection and rollback.
+        /// </summary>
+        public static VetoLedger OpenOrMigrate(string directory)
+        {
+            var path = Path.Combine(directory, "veto_ledger.json");
+            var ledger = new VetoLedger(path);
+            if (File.Exists(path)) return ledger;
+
+            var schedules = ReadLegacy<LegacySchedule>(Path.Combine(directory, "scheduled_deletions.json"));
+            var requests = ReadLegacy<LegacyKeepRequest>(Path.Combine(directory, "keep_requests.json"));
+            if (schedules.Any(s => s.Id == Guid.Empty || s.ItemId == Guid.Empty)
+                || schedules.GroupBy(s => s.ItemId).Any(g => g.Count() != 1)
+                || requests.Any(v => v.Id == Guid.Empty || v.UserId == Guid.Empty
+                    || !schedules.Any(s => s.ItemId == v.ItemId && !s.IsCancelled)))
+                throw new InvalidDataException("Legacy deletion data requires manual reconciliation");
+
+            var imported = schedules.Select(s => new RemovalSchedule(s.Id, s.ItemId,
+                s.ItemTitle, s.ItemType, s.ScheduledByUserId, s.ScheduledByUsername,
+                s.ScheduledAt, s.DeleteAt, 1, s.IsCancelled ? RemovalState.Cancelled
+                    : requests.Any(v => v.ItemId == s.ItemId) ? RemovalState.Vetoed
+                    : RemovalState.Scheduled)).ToArray();
+            var vetoes = requests.Select(v =>
+            {
+                var s = imported.Single(x => x.ItemId == v.ItemId);
+                return new VetoRecord(v.Id, s.Id, 1, s.ItemId, s.ItemTitle, v.UserId,
+                    v.Username, v.RequestedAt, s.DeleteAt, null);
+            }).ToArray();
+            // Legacy requests could be repeated daily. Preserve every historical record,
+            // but return an existing record on subsequent submissions in this revision.
+            ledger.Commit(new LedgerData(1, imported, vetoes));
+            return ledger;
+        }
+
+        private static T[] ReadLegacy<T>(string path)
+        {
+            if (!File.Exists(path)) return Array.Empty<T>();
+            return JsonSerializer.Deserialize<T[]>(File.ReadAllText(path), Options)
+                ?? throw new InvalidDataException("Empty legacy data: " + path);
+        }
+
+        private sealed record LegacySchedule(Guid Id, Guid ItemId, string ItemTitle,
+            string ItemType, Guid ScheduledByUserId, string ScheduledByUsername,
+            DateTimeOffset ScheduledAt, DateTimeOffset DeleteAt, bool IsCancelled);
+        private sealed record LegacyKeepRequest(Guid Id, Guid ItemId, Guid UserId,
+            string Username, DateTimeOffset RequestedAt);
+
         public RemovalSchedule[] Schedules()
         {
             lock (_gate) return _data.Schedules.ToArray();
@@ -99,7 +147,7 @@ namespace Jellyfin.Plugin.Ratings.Data
                 if (schedule.State != RemovalState.Scheduled && schedule.State != RemovalState.Vetoed)
                     throw new RemovalConflictException("Removal is no longer eligible for veto");
                 if (userId == Guid.Empty) throw new ArgumentException("User identity required");
-                var existing = _data.Vetoes.SingleOrDefault(v => v.ScheduleId == scheduleId
+                var existing = _data.Vetoes.FirstOrDefault(v => v.ScheduleId == scheduleId
                     && v.Revision == revision && v.UserId == userId && v.Decision == null);
                 if (existing != null) return existing;
                 var veto = new VetoRecord(Guid.NewGuid(), scheduleId, revision, schedule.ItemId,

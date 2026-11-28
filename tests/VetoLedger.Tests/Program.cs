@@ -104,6 +104,45 @@ try
         Check(new VetoLedger(path).Vetoes().Length == 0, "failed write persisted");
     });
 
+    Run("legacy-migration", path =>
+    {
+        var dir = path + ".dir";
+        Directory.CreateDirectory(dir);
+        var item = Guid.NewGuid();
+        var id = Guid.NewGuid();
+        var legacy = new[] { new { Id = id, ItemId = item, ItemTitle = "Legacy film",
+            ItemType = "Movie", ScheduledByUserId = admin, ScheduledByUsername = "admin",
+            ScheduledAt = now.AddDays(-2), DeleteAt = now.AddDays(-1), IsCancelled = false } };
+        var requests = new[] {
+            new { Id = Guid.NewGuid(), ItemId = item, UserId = user, Username = "viewer", RequestedAt = now.AddDays(-2) },
+            new { Id = Guid.NewGuid(), ItemId = item, UserId = user, Username = "viewer", RequestedAt = now.AddDays(-1) }
+        };
+        var legacyPath = Path.Combine(dir, "scheduled_deletions.json");
+        var json = System.Text.Json.JsonSerializer.Serialize(legacy);
+        File.WriteAllText(legacyPath, json);
+        File.WriteAllText(Path.Combine(dir, "keep_requests.json"), System.Text.Json.JsonSerializer.Serialize(requests));
+        var ledger = VetoLedger.OpenOrMigrate(dir);
+        Check(ledger.Schedules().Single().State == RemovalState.Vetoed, "legacy veto not blocking");
+        Check(ledger.Vetoes().Length == 2, "legacy duplicates lost");
+        Check(!ledger.TryClaim(id, 1, now), "overdue legacy veto ignored");
+        ledger.Submit(id, 1, user, "viewer", null, now);
+        Check(ledger.Vetoes().Length == 2, "legacy duplicate submission");
+        Check(File.ReadAllText(legacyPath) == json, "legacy file modified");
+        File.WriteAllText(legacyPath, "{");
+        Check(VetoLedger.OpenOrMigrate(dir).Vetoes().Length == 2, "migration repeated");
+    });
+
+    Run("orphan-legacy-veto", path =>
+    {
+        var dir = path + ".dir";
+        Directory.CreateDirectory(dir);
+        File.WriteAllText(Path.Combine(dir, "keep_requests.json"),
+            System.Text.Json.JsonSerializer.Serialize(new[] { new { Id = Guid.NewGuid(),
+                ItemId = Guid.NewGuid(), UserId = user, Username = "viewer", RequestedAt = now } }));
+        Throws<InvalidDataException>(() => VetoLedger.OpenOrMigrate(dir));
+        Check(!File.Exists(Path.Combine(dir, "veto_ledger.json")), "partial migration published");
+    });
+
     Run("corrupt-ledger", path =>
     {
         File.WriteAllText(path, "{");

@@ -27,3 +27,7 @@ dotnet build Jellyfin.Plugin.Ratings.csproj -c Release
 Scenarios: restart, duplicate veto, expiry, blocked reschedule/cancel, review history, stale generation, execution recovery, concurrent claim/veto, failed write, corrupt ledger.
 
 Not executed in the assistant environment: .NET SDK unavailable and direct GitHub network access unavailable. GitHub connector writes are possible. No live deployment, test pass or production behavior change claimed.
+
+## CI and migration increment
+
+Workflow 46142118882 at 7cb00c6: six regression scenarios passed, Release build succeeded (0 errors), JavaScript syntax check passed. Migration added subsequently: strict one-time import, retained legacy files, preserved repeated historical requests, orphaned requests block migration instead of being discarded. Migration tests added; results pending. Still not wired into runtime. Existing cancelled schedules do not reveal already erased requests. Legacy overdue schedules without keep requests retain their original deadline; rollout policy must be reviewed before activating the worker.
