@@ -1,0 +1,29 @@
+# VETO-01: First implementation increment
+
+Base: upstream 1.0.400.0. This increment is intentionally not connected to the live repository, controller or deletion worker. It must not be deployed as a completed veto feature.
+
+## Design
+- One versioned JSON ledger containing both schedule states and veto history. Immutable records, detached read arrays, a single synchronous in-process lock, file flush and atomic rename before publishing changes. No debounced writer.
+- Stable schedule ID and revision: stale worker claims are rejected. Cancelled/deleted records remain as history; a new schedule after cancellation gets a new ID.
+- A veto is idempotent per user and revision. Multiple users may object, but the first veto blocks the whole schedule. Explicit administrator review resolves all open vetoes for that generation together; renewed deadlines create a new revision. This is a proposed UI/API behavior, not yet an approved final contract.
+- Execution claims are persisted before side effects. Executing/Failed states cannot be automatically reclaimed after restart. Operator recovery and verified deletion outcome handling still need integration.
+- The ledger requires one owner instance. Authorization is an API responsibility, not part of this domain class.
+- File flush and atomic rename support process restart consistency; parent-directory fsync and power-loss guarantees remain to be addressed before claiming power-loss durability.
+
+## Integration risks found
+- RatingsRepository uses a debounced JSON writer with swallowed write failures.
+- The controller has a second scheduling path when approving media deletion requests.
+- The direct duplicate-removal endpoint is a separate destructive operation; its interaction with vetoes, including parent/child media scope, must be explicitly reviewed.
+- Legacy files, reload/import/export paths and data backup/rollback must be integrated before replacing existing storage. Do not silently discard orphaned keep requests.
+- Review stale frontend and legacy API behavior before enabling any new state.
+- Archive authorization is not implemented.
+
+## Verification
+A standalone dependency-free .NET 9 console regression harness links the domain source directly:
+```sh
+dotnet run --project tests/VetoLedger.Tests/VetoLedger.Tests.csproj -c Release
+dotnet build Jellyfin.Plugin.Ratings.csproj -c Release
+```
+Scenarios: restart, duplicate veto, expiry, blocked reschedule/cancel, review history, stale generation, execution recovery, concurrent claim/veto, failed write, corrupt ledger.
+
+Not executed in the assistant environment: .NET SDK unavailable and direct GitHub network access unavailable. GitHub connector writes are possible. No live deployment, test pass or production behavior change claimed.

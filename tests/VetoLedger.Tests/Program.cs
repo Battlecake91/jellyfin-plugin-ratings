@@ -1,0 +1,118 @@
+using Jellyfin.Plugin.Ratings.Data;
+
+var root = Path.Combine(Path.GetTempPath(), "ratings-veto-tests-" + Guid.NewGuid().ToString("N"));
+Directory.CreateDirectory(root);
+var now = DateTimeOffset.UtcNow;
+var admin = Guid.NewGuid();
+var user = Guid.NewGuid();
+int passed = 0;
+
+void Check(bool value, string message)
+{
+    if (!value) throw new Exception(message);
+}
+
+void Throws<T>(Action action) where T : Exception
+{
+    try { action(); }
+    catch (T) { return; }
+    throw new Exception("Expected " + typeof(T).Name);
+}
+
+RemovalSchedule Schedule(VetoLedger ledger) =>
+    ledger.Schedule(Guid.NewGuid(), "Synthetic film", "Movie", admin, "admin", now.AddHours(1), now);
+
+void Run(string name, Action<string> test)
+{
+    var path = Path.Combine(root, name + ".json");
+    test(path);
+    passed++;
+    Console.WriteLine("PASS " + name);
+}
+
+try
+{
+    Run("persistent-veto", path =>
+    {
+        var ledger = new VetoLedger(path);
+        var s = Schedule(ledger);
+        var v = ledger.Submit(s.Id, s.Revision, user, "viewer", "Keep", now);
+        Check(ledger.Submit(s.Id, s.Revision, user, "viewer", "duplicate", now).Id == v.Id, "duplicate veto");
+        ledger = new VetoLedger(path);
+        Check(ledger.Schedules().Single().State == RemovalState.Vetoed, "restart lost veto");
+        Check(!ledger.TryClaim(s.Id, s.Revision, now.AddDays(30)), "expired veto allowed deletion");
+        Throws<RemovalConflictException>(() => ledger.Schedule(s.ItemId, s.ItemTitle, s.ItemType, admin, "admin", now.AddDays(1), now));
+        Throws<RemovalConflictException>(() => ledger.Cancel(s.Id, s.Revision));
+        Check(ledger.Vetoes().Single().Comment == "Keep", "comment lost");
+    });
+
+    Run("review-history", path =>
+    {
+        var ledger = new VetoLedger(path);
+        var s = Schedule(ledger);
+        ledger.Submit(s.Id, s.Revision, user, "viewer", null, now);
+        ledger.Submit(s.Id, s.Revision, Guid.NewGuid(), "second viewer", null, now);
+        Throws<ArgumentException>(() => ledger.Resolve(s.Id, s.Revision, VetoDecision.Postpone, admin, "admin", null, now, now));
+        var renewed = ledger.Resolve(s.Id, s.Revision, VetoDecision.Postpone, admin, "admin", "Later", now.AddDays(2), now);
+        Check(!ledger.TryClaim(s.Id, s.Revision, now.AddDays(3)), "stale claim");
+        Check(renewed.Revision == s.Revision + 1, "generation unchanged");
+        ledger.Submit(renewed.Id, renewed.Revision, user, "viewer", null, now);
+        ledger.Resolve(renewed.Id, renewed.Revision, VetoDecision.Cancel, admin, "admin", null, null, now);
+        ledger = new VetoLedger(path);
+        Check(ledger.Vetoes().Length == 3 && ledger.Vetoes().All(v => v.Decision != null), "history incomplete");
+        Check(ledger.Schedules().Single().State == RemovalState.Cancelled, "cancel lost");
+        var fresh = ledger.Schedule(s.ItemId, s.ItemTitle, s.ItemType, admin, "admin", now.AddDays(1), now);
+        Check(fresh.Id != s.Id, "cancelled generation reused");
+    });
+
+    Run("execution-restart", path =>
+    {
+        var ledger = new VetoLedger(path);
+        var s = Schedule(ledger);
+        Check(ledger.TryClaim(s.Id, s.Revision, now.AddHours(2)), "claim rejected");
+        ledger = new VetoLedger(path);
+        Check(!ledger.TryClaim(s.Id, s.Revision, now.AddHours(3)), "automatic retry after restart");
+        Throws<RemovalConflictException>(() => ledger.Submit(s.Id, s.Revision, user, "viewer", null, now));
+        ledger.Complete(s.Id, s.Revision, false);
+        Check(!ledger.TryClaim(s.Id, s.Revision, now.AddHours(3)), "failed deletion retried");
+    });
+
+    Run("concurrent-veto-claim", path =>
+    {
+        var ledger = new VetoLedger(path);
+        for (int i = 0; i < 20; i++)
+        {
+            var s = Schedule(ledger);
+            bool veto = false, claim = false;
+            Parallel.Invoke(
+                () => { try { ledger.Submit(s.Id, s.Revision, user, "viewer", null, now); veto = true; }
+                        catch (RemovalConflictException) { } },
+                () => { claim = ledger.TryClaim(s.Id, s.Revision, now.AddHours(2)); });
+            Check(veto != claim, "both or neither competing operation succeeded");
+        }
+    });
+
+    Run("failed-write", path =>
+    {
+        var ledger = new VetoLedger(path);
+        var s = Schedule(ledger);
+        Directory.CreateDirectory(path + ".tmp");
+        try { ledger.Submit(s.Id, s.Revision, user, "viewer", null, now); throw new Exception("write incorrectly succeeded"); }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+        Check(ledger.Schedules().Single().State == RemovalState.Scheduled && ledger.Vetoes().Length == 0, "failed write published");
+        Check(new VetoLedger(path).Vetoes().Length == 0, "failed write persisted");
+    });
+
+    Run("corrupt-ledger", path =>
+    {
+        File.WriteAllText(path, "{");
+        Throws<System.Text.Json.JsonException>(() => new VetoLedger(path));
+    });
+
+    Console.WriteLine($"{passed} regression scenarios passed");
+}
+finally
+{
+    Directory.Delete(root, recursive: true);
+}
