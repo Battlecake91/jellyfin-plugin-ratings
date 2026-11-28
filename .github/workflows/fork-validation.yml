@@ -1,0 +1,28 @@
+name: Fork validation
+
+on:
+  push:
+    branches:
+      - 'feature/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '9.0.x'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Veto ledger regression scenarios
+        run: dotnet run --project tests/VetoLedger.Tests/VetoLedger.Tests.csproj -c Release
+      - name: Build plugin
+        run: dotnet build Jellyfin.Plugin.Ratings.csproj -c Release -p:RequireMinification=true
+      - name: Check JavaScript syntax
+        run: node --check Web/ratings.js
