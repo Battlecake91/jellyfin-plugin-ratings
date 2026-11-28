@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
@@ -38,7 +39,7 @@ namespace Jellyfin.Plugin.Ratings.Data
     /// <summary>
     /// Single-process, synchronous transaction boundary for removal schedules and veto history.
     /// Deliberately independent of Jellyfin so concurrency and restart behavior can be tested.
-    /// Only one instance may own a ledger file. Not wired into the production repository yet.
+    /// Only one instance may own a ledger file.
     /// </summary>
     public sealed class VetoLedger
     {
@@ -47,6 +48,7 @@ namespace Jellyfin.Plugin.Ratings.Data
         private readonly object _gate = new();
         private readonly string _path;
         private LedgerData _data;
+        private bool _writeUncertain;
 
         public VetoLedger(string path)
         {
@@ -65,8 +67,15 @@ namespace Jellyfin.Plugin.Ratings.Data
         public static VetoLedger OpenOrMigrate(string directory)
         {
             var path = Path.Combine(directory, "veto_ledger.json");
+            var marker = Path.Combine(directory, "veto_ledger.initialized");
+            if (!File.Exists(path) && File.Exists(marker))
+                throw new InvalidDataException("Authoritative veto ledger missing; offline recovery required");
             var ledger = new VetoLedger(path);
-            if (File.Exists(path)) return ledger;
+            if (File.Exists(path))
+            {
+                EnsureMarker(marker);
+                return ledger;
+            }
 
             var schedules = ReadLegacy<LegacySchedule>(Path.Combine(directory, "scheduled_deletions.json"));
             var requests = ReadLegacy<LegacyKeepRequest>(Path.Combine(directory, "keep_requests.json"));
@@ -90,7 +99,19 @@ namespace Jellyfin.Plugin.Ratings.Data
             // Legacy requests could be repeated daily. Preserve every historical record,
             // but return an existing record on subsequent submissions in this revision.
             ledger.Commit(new LedgerData(1, imported, vetoes));
+            EnsureMarker(marker);
             return ledger;
+        }
+
+        private static void EnsureMarker(string marker)
+        {
+            if (File.Exists(marker)) return;
+            using (var stream = new FileStream(marker, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                stream.WriteByte(1);
+                stream.Flush(flushToDisk: true);
+            }
+            SyncDirectory(Path.GetDirectoryName(marker)!);
         }
 
         private static T[] ReadLegacy<T>(string path)
@@ -143,6 +164,7 @@ namespace Jellyfin.Plugin.Ratings.Data
         {
             lock (_gate)
             {
+                EnsureWritable();
                 var schedule = Require(scheduleId, revision);
                 if (schedule.State != RemovalState.Scheduled && schedule.State != RemovalState.Vetoed)
                     throw new RemovalConflictException("Removal is no longer eligible for veto");
@@ -217,6 +239,43 @@ namespace Jellyfin.Plugin.Ratings.Data
             }
         }
 
+        /// <summary>
+        /// Run a plugin-owned direct deletion while no conflicting live removal exists.
+        /// The same lock serializes veto submission and schedule changes with this operation.
+        /// </summary>
+        public void RunDirectRemoval(Func<Guid, bool> overlaps, Action remove)
+        {
+            lock (_gate)
+            {
+                EnsureWritable();
+                if (_data.Schedules.Any(s => IsLive(s.State) && overlaps(s.ItemId)))
+                    throw new RemovalConflictException("Overlapping removal must be resolved before direct deletion");
+                remove();
+            }
+        }
+
+        /// <summary>Claim and execute a scheduled removal with a current overlap check.</summary>
+        public bool RunScheduledRemoval(Guid scheduleId, int revision, DateTimeOffset now,
+            Func<Guid, bool> overlaps, Func<bool> remove)
+        {
+            lock (_gate)
+            {
+                EnsureWritable();
+                if (_data.Schedules.Any(s => s.Id != scheduleId && IsLive(s.State) && overlaps(s.ItemId)))
+                    return false;
+                if (!TryClaim(scheduleId, revision, now)) return false;
+                bool success;
+                try { success = remove(); }
+                catch
+                {
+                    Complete(scheduleId, revision, false);
+                    throw;
+                }
+                Complete(scheduleId, revision, success);
+                return true;
+            }
+        }
+
         public void Complete(Guid scheduleId, int revision, bool success)
         {
             lock (_gate)
@@ -272,17 +331,54 @@ namespace Jellyfin.Plugin.Ratings.Data
 
         private void Commit(LedgerData next)
         {
+            EnsureWritable();
             Validate(next);
             var temp = _path + ".tmp";
-            // No debouncing, no swallowed write failure, no publication before successful rename.
-            // Flush file contents; directory-entry durability under sudden power loss is not yet guaranteed.
+            // Flush file contents before rename and the containing directory afterwards on Linux.
             using (var stream = new FileStream(temp, FileMode.Create, FileAccess.Write, FileShare.None))
             {
                 JsonSerializer.Serialize(stream, next, Options);
                 stream.Flush(flushToDisk: true);
             }
             File.Move(temp, _path, overwrite: true);
+            try { SyncDirectory(Path.GetDirectoryName(_path)!); }
+            catch
+            {
+                // Rename succeeded but durability is uncertain. Block further mutations and
+                // removal side effects until an operator checks the on-disk state.
+                _writeUncertain = true;
+                throw;
+            }
             _data = next;
         }
+
+        private void EnsureWritable()
+        {
+            if (_writeUncertain)
+                throw new IOException("Veto ledger durability uncertain; restart after storage inspection");
+        }
+
+        // Linux deployment target: O_DIRECTORY = 0x10000, O_RDONLY = 0.
+        // On other platforms file flush and atomic rename remain available, but directory
+        // durability is not asserted. No silent fallback on Linux.
+        private static void SyncDirectory(string directory)
+        {
+            if (!OperatingSystem.IsLinux()) return;
+            int fd = OpenDirectory(directory, 0x10000);
+            if (fd < 0) throw new IOException("Opening ledger directory failed: " + Marshal.GetLastPInvokeError());
+            try
+            {
+                if (SyncFile(fd) != 0)
+                    throw new IOException("Syncing ledger directory failed: " + Marshal.GetLastPInvokeError());
+            }
+            finally { CloseFile(fd); }
+        }
+
+        [DllImport("libc", EntryPoint = "open", SetLastError = true)]
+        private static extern int OpenDirectory([MarshalAs(UnmanagedType.LPUTF8Str)] string path, int flags);
+        [DllImport("libc", EntryPoint = "fsync", SetLastError = true)]
+        private static extern int SyncFile(int fd);
+        [DllImport("libc", EntryPoint = "close", SetLastError = true)]
+        private static extern int CloseFile(int fd);
     }
 }

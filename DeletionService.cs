@@ -132,51 +132,30 @@ namespace Jellyfin.Plugin.Ratings
 
                 foreach (var deletion in pendingDeletions)
                 {
-                    bool claimed = false;
                     try
                     {
-                        if (!_repository.RemovalLedger.TryClaim(deletion.Id, deletion.Revision, DateTimeOffset.UtcNow))
-                            continue;
-                        claimed = true;
-                        // Get the item from library
                         var item = _libraryManager.GetItemById(deletion.ItemId);
-
+                        // Missing items are not evidence that their physical files are gone.
                         if (item == null)
                         {
-                            _logger.LogWarning("Item {ItemId} ({Title}) not found in library - may have been deleted manually. Removing deletion record.", deletion.ItemId, deletion.ItemTitle);
-                            _repository.RemovalLedger.Complete(deletion.Id, deletion.Revision, true);
-                        claimed = false;
+                            _logger.LogWarning("Removal {Id} has no library item; operator review required", deletion.Id);
                             continue;
                         }
 
-                        // Delete the item
-                        _logger.LogInformation("Deleting item: {Title} ({ItemId})", deletion.ItemTitle, deletion.ItemId);
-
-                        var deleteOptions = new DeleteOptions
-                        {
-                            DeleteFileLocation = true
-                        };
-
-                        // Trickplay tiles and extracted subtitles/attachments live outside the
-                        // media folder, so DeleteItem leaves them behind (issue #70). Resolve and
-                        // remove them BEFORE the item goes, while its media sources still exist.
-                        MediaDeletionHelper.DeleteExtractedData(_pathManager, item, _logger);
-
-                        _libraryManager.DeleteItem(item, deleteOptions);
-
-                        // Remove the deletion record
-                        _repository.RemovalLedger.Complete(deletion.Id, deletion.Revision, true);
-                        claimed = false;
-
-                        _logger.LogInformation("Successfully deleted item: {Title} ({ItemId})", deletion.ItemTitle, deletion.ItemId);
+                        var executed = _repository.RemovalLedger.RunScheduledRemoval(
+                            deletion.Id, deletion.Revision, DateTimeOffset.UtcNow,
+                            otherId => RemovalScope.Overlaps(_libraryManager, item, otherId),
+                            () =>
+                            {
+                                MediaDeletionHelper.DeleteExtractedData(_pathManager, item, _logger);
+                                _libraryManager.DeleteItem(item, new DeleteOptions { DeleteFileLocation = true });
+                                return true;
+                            });
+                        if (!executed)
+                            _logger.LogInformation("Removal {Id} not eligible or overlaps another live schedule", deletion.Id);
                     }
                     catch (Exception ex)
                     {
-                        if (claimed)
-                        {
-                            try { _repository.RemovalLedger.Complete(deletion.Id, deletion.Revision, false); }
-                            catch (Exception persistError) { _logger.LogError(persistError, "Could not record failed removal; execution remains blocked"); }
-                        }
                         _logger.LogError(ex, "Error deleting item {ItemId} ({Title})", deletion.ItemId, deletion.ItemTitle);
                     }
                 }

@@ -143,6 +143,32 @@ try
         Check(!File.Exists(Path.Combine(dir, "veto_ledger.json")), "partial migration published");
     });
 
+    Run("missing-migrated-ledger", path =>
+    {
+        var dir = path + ".dir";
+        Directory.CreateDirectory(dir);
+        VetoLedger.OpenOrMigrate(dir);
+        File.Delete(Path.Combine(dir, "veto_ledger.json"));
+        Throws<InvalidDataException>(() => VetoLedger.OpenOrMigrate(dir));
+    });
+
+    Run("overlapping-removals", path =>
+    {
+        var ledger = new VetoLedger(path);
+        var parent = Schedule(ledger);
+        var child = Schedule(ledger);
+        ledger.Submit(child.Id, child.Revision, user, "viewer", null, now);
+        bool removed = false;
+        Check(!ledger.RunScheduledRemoval(parent.Id, parent.Revision, now.AddDays(1),
+            id => id == child.ItemId, () => { removed = true; return true; }), "overlapping veto bypassed");
+        Throws<RemovalConflictException>(() => ledger.RunDirectRemoval(id => id == child.ItemId, () => removed = true));
+        Check(!removed, "blocked removal performed side effects");
+        ledger.Resolve(child.Id, child.Revision, VetoDecision.Cancel, admin, "admin", null, null, now);
+        Check(ledger.RunScheduledRemoval(parent.Id, parent.Revision, now.AddDays(1),
+            id => id == child.ItemId, () => { removed = true; return true; }), "resolved overlap blocked");
+        Check(removed && ledger.Schedules().Single(s => s.Id == parent.Id).State == RemovalState.Deleted, "completion missing");
+    });
+
     Run("corrupt-ledger", path =>
     {
         File.WriteAllText(path, "{");

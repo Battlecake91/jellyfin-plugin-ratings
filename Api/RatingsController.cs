@@ -6182,16 +6182,17 @@ namespace Jellyfin.Plugin.Ratings.Api
                 // Trickplay tiles and extracted subtitles/attachments live outside the media
                 // folder, so DeleteItem leaves them behind (issue #70). Clean them up first, while
                 // the item's media sources still exist.
-                if (deleteFile)
-                {
-                    MediaDeletionHelper.DeleteExtractedData(_pathManager, item, _logger);
-                }
-
-                // Delete from library
-                _libraryManager.DeleteItem(item, new MediaBrowser.Controller.Library.DeleteOptions
-                {
-                    DeleteFileLocation = deleteFile
-                });
+                _repository.RemovalLedger.RunDirectRemoval(
+                    otherId => RemovalScope.Overlaps(_libraryManager, item, otherId),
+                    () =>
+                    {
+                        if (deleteFile)
+                            MediaDeletionHelper.DeleteExtractedData(_pathManager, item, _logger);
+                        _libraryManager.DeleteItem(item, new MediaBrowser.Controller.Library.DeleteOptions
+                        {
+                            DeleteFileLocation = deleteFile
+                        });
+                    });
 
                 _logger.LogInformation("Admin deleted duplicate item {ItemId}, deleteFile={DeleteFile}", itemId, deleteFile);
 
@@ -6203,6 +6204,7 @@ namespace Jellyfin.Plugin.Ratings.Api
                     FreedSpaceGB = freedSpace
                 });
             }
+            catch (RemovalConflictException ex) { return Conflict(ex.Message); }
             catch (Exception ex)
             {
                 _logger.LogError(ex, "Error deleting duplicate {ItemId}", itemId);
