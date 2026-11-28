@@ -26,3 +26,9 @@ Foreground scheduler for notification, request, latest badge, deletion badge and
 
 ## Recent media implementation
 Separate persistent 14-day acquisition feed records actual ItemAdded events after existing baseline, independent of popup configuration. No historical backfill yet. Browser uses feed only, with 60s memory cache scoped to server/user/token and single-flight fetch. Server resolves only recorded IDs in permission-scoped chunks, groups episodes, excludes removed items and configured paths. Existing LatestMedia and deletion endpoints unchanged. Build and acceptance pending. No production changes.
+
+## NAS preview deployment and first idle sample (2026-11-28)
+
+Operator built 88a2f6b locally: JavaScript syntax check, all 11 veto regression scenarios passed, Release build 0 errors / 966 warnings. Isolated container healthy, HTTP health successful, Ratings 1.0.400.0 loaded without errors in filtered startup logs. Built and installed DLL SHA256 both 2356d9571eb7876283818611bc12f8a65c7df997ae389d3b1cb16bf7c49cf4ca. Production Jellyfin remained active.
+
+Operator browser screenshot shows 9 Ratings requests over approximately 170 s: five Notifications, two My, one RecentMediaFeed (15 ms), one ScheduledDeletions; all HTTP 200, 12–19 ms, no chat requests visible. 76 docker stats samples between 21:02:55 and 21:08:04: arithmetic mean 0.195%, median 0.04%, maximum sampled 2.97%, 67 samples below 0.1%, RAM approximately 281–293 MiB. These are intermittent container CPU samples, not integrated CPU time. Three known media keys only; not comparable to production-scale SQL costs. Separate focus/visibility phases not evidenced. No claims of complete PERF-01/PERF-02 acceptance. Next: verify actual new media ingestion, persistence after restart, UI and permission behavior, then controlled polling/production-scale comparison. No production changes.
