@@ -22,7 +22,16 @@ function reset() {
   assert(page.button); page.button.click(); assert.deepEqual(opens, [['movie', 'Synthetic']]);
   current = 'other'; page.button.click(); assert.equal(opens.length, 1);
   ({ page, plugin } = reset()); enabled = false; await method.call(plugin, 'movie'); assert.equal(calls, 0); assert.equal(page.button, null);
-  ({ page, plugin } = reset()); item.Type = 'Folder'; await method.call(plugin, 'movie'); assert.equal(page.button, null);
+  for (const type of ['Movie', 'Episode', 'Series', 'Season', 'Audio', 'MusicAlbum', 'MusicArtist', 'MusicVideo', 'Video', 'Book', 'AudioBook', 'Photo', 'PhotoAlbum', 'BoxSet', 'Trailer', 'LiveTvProgram']) {
+    ({ page, plugin } = reset()); item.Type = type;
+    await method.call(plugin, 'movie');
+    assert(page.button, 'missing quality button for ' + type);
+    page.button.click(); assert.deepEqual(opens, [['movie', 'Synthetic']]);
+  }
+  for (const type of ['Folder', 'CollectionFolder', 'UserView', 'AggregateFolder', 'UserRootFolder', 'BasePluginFolder', 'PlaylistsFolder', 'ManualPlaylistsFolder', undefined]) {
+    ({ page, plugin } = reset()); item.Type = type;
+    await method.call(plugin, 'movie'); assert.equal(page.button, null, 'unexpected entry for ' + type);
+  }
   ({ page, plugin } = reset()); const pending = method.call(plugin, 'movie'); current = 'other'; await pending; assert.equal(page.button, null);
   ({ page, plugin } = reset()); await method.call(plugin, 'movie'); user = 'other'; page.button.click(); assert.equal(opens.length, 0);
   console.log('PASS quality detail entry');

@@ -5470,7 +5470,7 @@
             });
         },
 
-        /** Direct entry to the existing support queue, scoped to the active movie page. */
+        /** Direct entry to the existing support queue, scoped to the active media detail page. */
         injectQualityDetailButton: function (itemId) {
             const self = this;
             const page = self.getVisibleDetailPage();
@@ -5481,7 +5481,9 @@
                 if (config.EnableQualityRequests === false) return null;
                 return ApiClient.getItem(userId, itemId);
             }).then(function (item) {
-                if (!item || item.Type !== 'Movie' || !item.Name ||
+                if (!item || !item.Type || !item.Name ||
+                    ['CollectionFolder', 'UserView', 'AggregateFolder', 'UserRootFolder', 'Folder',
+                        'BasePluginFolder', 'PlaylistsFolder', 'ManualPlaylistsFolder'].includes(item.Type) ||
                     self.getItemIdFromUrl() !== itemId || ApiClient.getCurrentUserId() !== userId ||
                     self.getVisibleDetailPage() !== page || page.querySelector('.ratings-quality-detail-button')) return;
                 const anchor = page.querySelector('.mainDetailButtons, .detailButtons') || page.querySelector('.detailRibbon');
