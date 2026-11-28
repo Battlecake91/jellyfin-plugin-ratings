@@ -11581,7 +11581,7 @@
             // Append leaving info if available - only in the "rating" style; the default "poster"
             // style draws its own strip on the image instead (see applyPosterLeavingStrips).
             if (itemId && self.scheduledDeletionsCache && self.leavingBadgeStyle() === 'rating') {
-                const deletion = self.scheduledDeletionsCache[itemId.toLowerCase()];
+                const deletion = self.scheduledDeletionsCache[itemId.replace(/-/g,'').toLowerCase()];
                 if (deletion) {
                     const leavingText = (self.isVetoed(deletion) ? self.vetoText('suspended') : self.formatLeavingText(self.apiField(deletion, 'deleteAt')));
                     badgeText += ' | ' + leavingText;
@@ -11644,7 +11644,7 @@
             document.querySelectorAll('.card[data-id]').forEach(card => {
                 const box = card.querySelector('.cardScalable');
                 if (!box) return;
-                const deletion = cache[card.getAttribute('data-id').toLowerCase()];
+                const deletion = cache[card.getAttribute('data-id').replace(/-/g,'').toLowerCase()];
                 let strip = box.querySelector(':scope > .ratings-leaving-strip');
 
                 if (!deletion) {
@@ -11658,6 +11658,7 @@
                     strip.className = 'ratings-leaving-strip';
                     box.appendChild(strip);
                 }
+                strip.classList.toggle('vetoed', self.isVetoed(deletion));
                 if (strip.textContent !== text) {
                     strip.textContent = text;
                 }
@@ -14066,7 +14067,7 @@
                     let keepButtonHtml = '';
                     if (userHasRequested) {
                         // User already asked - show disabled button
-                        keepButtonHtml = `<button class="keep-btn asked" disabled title="${self.vetoText('suspended')}">${self.vetoText('suspended')}</button>`;
+                        keepButtonHtml = `<span class="ratings-veto-submitted">${self.vetoText('submitted')}</span>`;
                     } else if (userCanRequestToday) {
                         // User can request today
                         keepButtonHtml = `<button class="keep-btn" data-item-id="${itemId}" data-schedule-id="${self.escapeHtml(self.apiField(deletion, 'id'))}" data-revision="${self.apiField(deletion, 'revision')}" title="${self.vetoText('submit')}">${self.vetoText('submit')}</button>`;
@@ -14083,7 +14084,7 @@
                                     <div class="latest-item-title">${self.escapeHtml(itemTitle)}</div>
                                     <div class="latest-item-meta">
                                         <span class="latest-item-type ${displayType}">${typeLabel}</span>
-                                        <span class="latest-item-time leaving">${timeLeft}</span>
+                                        <span class="latest-item-time leaving${self.isVetoed(deletion) ? ' vetoed' : ''}">${timeLeft}</span>
                                     </div>
                                 </div>
                             </a>
@@ -14104,7 +14105,7 @@
                         e.stopPropagation();
 
                         const itemId = btn.getAttribute('data-item-id');
-                        const comment = window.prompt(self.vetoText('comment'), '');
+                        const comment = await self.requestVetoComment(btn.closest('.latest-item-wrapper')?.querySelector('.latest-item-title')?.textContent || '');
                         if (comment === null) return;
                         if (comment.length > 2000) { self.showToast(self.vetoText('tooLong')); return; }
                         const query = new URLSearchParams({ comment, scheduleId: btn.dataset.scheduleId, revision: btn.dataset.revision });
@@ -16249,7 +16250,7 @@
 
         vetoText: function (key) {
             const de = {
-                suspended: 'Löschung ausgesetzt', submit: 'Veto einlegen', comment: 'Begründung (optional)',
+                suspended: 'Löschung ausgesetzt', submitted: 'Veto eingelegt', submitHint: 'Die Löschung bleibt bis zur Entscheidung eines Administrators ausgesetzt.', choose: 'Entscheidung auswählen', openOnly: 'Offene Vetos', all: 'Alle Vetos', submit: 'Veto einlegen', comment: 'Begründung (optional)',
                 tooLong: 'Maximal 2000 Zeichen', error: 'Vorgang fehlgeschlagen. Bitte aktualisieren.',
                 review: 'Veto prüfen', mine: 'Meine Vetos', history: 'Veto-Historie', close: 'Schließen',
                 open: 'Offen', resolved: 'Bearbeitet', empty: 'Keine Vetos vorhanden',
@@ -16259,7 +16260,7 @@
                 original: 'Ursprünglicher Löschtermin', administrator: 'Administrator', decision: 'Entscheidung'
             };
             const en = {
-                suspended: 'Deletion suspended', submit: 'Submit veto', comment: 'Reason (optional)',
+                suspended: 'Deletion suspended', submitted: 'Veto submitted', submitHint: 'Deletion remains suspended until an administrator makes a decision.', choose: 'Choose a decision', openOnly: 'Open vetoes', all: 'All vetoes', submit: 'Submit veto', comment: 'Reason (optional)',
                 tooLong: 'Maximum 2000 characters', error: 'Operation failed. Please refresh.',
                 review: 'Review veto', mine: 'My vetoes', history: 'Veto history', close: 'Close',
                 open: 'Open', resolved: 'Resolved', empty: 'No vetoes found',
@@ -16268,19 +16269,63 @@
                 confirm: 'This decision resolves all open vetoes for the schedule. Continue?',
                 original: 'Original deletion date', administrator: 'Administrator', decision: 'Decision'
             };
-            return (String(this.currentLanguage).toLowerCase().startsWith('de') ? de : en)[key] || key;
+            const explicit = localStorage.getItem('ratingsPluginLanguage');
+            const lang = explicit || document.documentElement.lang || this.currentLanguage;
+            return (String(lang).toLowerCase().startsWith('de') ? de : en)[key] || key;
         },
 
         addVetoHistoryButton: function (container, admin) {
             const btn = document.createElement('button');
             btn.type = 'button';
-            btn.className = 'media-action-btn change';
+            btn.className = 'ratings-veto-btn';
             btn.textContent = this.vetoText(admin ? 'history' : 'mine');
             btn.addEventListener('click', e => {
                 e.preventDefault(); e.stopPropagation();
                 this.openVetoHistory(admin);
             });
-            container.appendChild(btn);
+            const footer = document.createElement('div');
+            footer.className = 'ratings-veto-footer';
+            footer.appendChild(btn);
+            container.appendChild(footer);
+        },
+
+        requestVetoComment: function (itemTitle) {
+            const self = this;
+            return new Promise(resolve => {
+                const dialog = document.createElement('dialog');
+                dialog.className = 'ratings-veto-dialog';
+                dialog.setAttribute('aria-label', self.vetoText('submit'));
+                const heading = document.createElement('h2');
+                heading.textContent = self.vetoText('submit');
+                const item = document.createElement('p');
+                item.className = 'ratings-veto-item';
+                item.textContent = itemTitle;
+                const hint = document.createElement('p');
+                hint.className = 'ratings-veto-muted';
+                hint.textContent = self.vetoText('submitHint');
+                const form = document.createElement('form');
+                const comment = document.createElement('textarea');
+                comment.placeholder = self.vetoText('comment');
+                comment.setAttribute('aria-label', self.vetoText('comment'));
+                comment.maxLength = 2000;
+                const actions = document.createElement('div');
+                actions.className = 'ratings-veto-actions';
+                const cancel = document.createElement('button');
+                cancel.type = 'button'; cancel.className = 'ratings-veto-btn';
+                cancel.textContent = self.vetoText('close');
+                cancel.onclick = () => dialog.close();
+                const submit = document.createElement('button');
+                submit.type = 'submit'; submit.className = 'ratings-veto-btn primary';
+                submit.textContent = self.vetoText('submit');
+                let result = null;
+                form.onsubmit = e => { e.preventDefault(); result = comment.value; dialog.close(); };
+                dialog.addEventListener('close', () => { dialog.remove(); resolve(result); }, {once:true});
+                actions.append(cancel, submit);
+                form.append(comment, actions);
+                dialog.append(heading,item,hint,form);
+                document.body.appendChild(dialog);
+                dialog.showModal();
+            });
         },
 
         openVetoHistory: async function (admin, itemId) {
@@ -16289,17 +16334,19 @@
             if (old) old.remove();
             const dialog = document.createElement('dialog');
             dialog.id = 'ratingsVetoDialog';
-            dialog.style.cssText = 'background:var(--theme-background-color,#202020);color:inherit;border:1px solid #777;border-radius:8px;width:min(680px,90vw);max-height:80vh;overflow:auto;padding:20px;';
+            dialog.className = 'ratings-veto-dialog';
+            dialog.setAttribute('aria-label', self.vetoText(admin ? 'history' : 'mine'));
             const title = document.createElement('h2');
             title.textContent = self.vetoText(admin ? 'history' : 'mine');
-            dialog.appendChild(title);
+            const header = document.createElement('div');
+            header.className = 'ratings-veto-header';
             const close = document.createElement('button');
-            close.className = 'media-action-btn change';
+            close.type = 'button'; close.className = 'ratings-veto-btn';
             close.textContent = self.vetoText('close');
             close.addEventListener('click', () => dialog.close());
-            dialog.appendChild(close);
+            header.append(title,close); dialog.appendChild(header);
             const content = document.createElement('div');
-            content.style.marginTop = '12px';
+            content.className = 'ratings-veto-content';
             dialog.appendChild(content);
             dialog.addEventListener('close', () => dialog.remove());
             document.body.appendChild(dialog);
@@ -16329,14 +16376,17 @@
                         if (!groups.has(key)) groups.set(key, []);
                         groups.get(key).push(v);
                     });
-                    for (const entries of groups.values()) {
+                    const sorted = [...groups.values()].sort((a,b) => Number(b.some(v => !f(v,'decision'))) - Number(a.some(v => !f(v,'decision'))));
+                    for (const entries of sorted) {
                         const v = entries[0];
                         const open = entries.some(x => !f(x,'decision'));
                         const section = document.createElement('section');
-                        section.style.cssText = 'border-top:1px solid #777;padding:12px 0;';
+                        section.className = 'ratings-veto-section' + (open ? ' open' : '');
                         const heading = document.createElement('h3');
-                        heading.textContent = f(v,'itemTitle') + ' · ' + self.vetoText(open ? 'open' : 'resolved');
-                        section.appendChild(heading);
+                        heading.textContent = f(v,'itemTitle');
+                        const status = document.createElement('span'); status.className = 'ratings-veto-state'; status.textContent = self.vetoText(open ? 'open' : 'resolved');
+                        const groupHeader = document.createElement('div'); groupHeader.className = 'ratings-veto-header'; groupHeader.append(heading,status);
+                        section.appendChild(groupHeader);
                         line(section, self.vetoText('original') + ': ' + new Date(f(v,'originalDeleteAt')).toLocaleString());
                         entries.forEach(x => {
                             line(section, f(x,'username') + ' · ' + new Date(f(x,'requestedAt')).toLocaleString());
@@ -16350,8 +16400,11 @@
                         });
                         if (admin && open) {
                             const form = document.createElement('form');
-                            form.style.cssText = 'display:flex;flex-direction:column;gap:8px;margin-top:12px;';
+                            form.className = 'ratings-veto-form';
                             const decision = document.createElement('select');
+                            decision.required = true;
+                            decision.setAttribute('aria-label', self.vetoText('decision'));
+                            const placeholder = document.createElement('option'); placeholder.value = ''; placeholder.textContent = self.vetoText('choose'); placeholder.disabled = true; placeholder.selected = true; decision.appendChild(placeholder);
                             for (const [value,key] of [['Cancel','cancel'],['Postpone','postpone'],['Reschedule','reschedule']]) {
                                 const option = document.createElement('option');
                                 option.value = value; option.textContent = self.vetoText(key); decision.appendChild(option);
@@ -16360,15 +16413,16 @@
                             dateLabel.textContent = self.vetoText('date');
                             const date = document.createElement('input');
                             date.type = 'datetime-local'; dateLabel.appendChild(date);
-                            const updateDate = () => { dateLabel.hidden = decision.value === 'Cancel'; date.required = !dateLabel.hidden; };
+                            const updateDate = () => { dateLabel.hidden = !decision.value || decision.value === 'Cancel'; date.required = !dateLabel.hidden; };
                             decision.addEventListener('change', updateDate); updateDate();
                             const comment = document.createElement('textarea');
-                            comment.placeholder = self.vetoText('comment'); comment.maxLength = 2000;
+                            comment.placeholder = self.vetoText('comment'); comment.setAttribute('aria-label', self.vetoText('comment')); comment.maxLength = 2000;
                             const save = document.createElement('button');
-                            save.type = 'submit'; save.className = 'media-action-btn change'; save.textContent = self.vetoText('save');
+                            save.type = 'submit'; save.className = 'ratings-veto-btn primary'; save.textContent = self.vetoText('save');
                             form.append(decision,dateLabel,comment,save);
                             form.addEventListener('submit', async e => {
                                 e.preventDefault();
+                                if (!decision.value) return;
                                 const newDate = decision.value === 'Cancel' ? null : new Date(date.value);
                                 if (newDate && (!Number.isFinite(newDate.getTime()) || newDate <= new Date())) { self.showToast(self.vetoText('error')); return; }
                                 if (!window.confirm(self.vetoText('confirm'))) return;
@@ -16446,7 +16500,7 @@
                 self.scheduledDeletionsCache = {};
                 deletions.forEach(d => {
                     if (d && (d.itemId ?? d.ItemId)) {
-                        self.scheduledDeletionsCache[(d.itemId ?? d.ItemId).toLowerCase()] = d;
+                        self.scheduledDeletionsCache[(d.itemId ?? d.ItemId).replace(/-/g,'').toLowerCase()] = d;
                     }
                 });
                 // Update badges immediately
@@ -16492,7 +16546,7 @@
             if (!match) return;
 
             const itemId = match[1].toLowerCase();
-            const deletion = self.scheduledDeletionsCache[itemId];
+            const deletion = self.scheduledDeletionsCache[itemId.replace(/-/g,'')];
 
             // Remove ALL existing detail badges to prevent duplicates
             document.querySelectorAll('.detail-leaving-badge').forEach(b => b.remove());
@@ -16517,7 +16571,7 @@
                 const playButton = document.querySelector('.mainDetailButtons .btnPlay, .detailButtons .btnPlay, button[data-action="resume"], button[data-action="play"]');
                 if (playButton && playButton.parentNode) {
                     const badge = document.createElement('span');
-                    badge.className = 'detail-leaving-badge';
+                    badge.className = 'detail-leaving-badge' + (self.isVetoed(deletion) ? ' vetoed' : '');
                     badge.textContent = self.isVetoed(deletion) ? self.vetoText('suspended') : formatDaysUntil(self.apiField(deletion, 'deleteAt'));
                     // Insert before the play button
                     playButton.parentNode.insertBefore(badge, playButton);
@@ -22550,17 +22604,21 @@
                 if (!itemId) return;
 
                 if (off) {
-                    card.classList.remove('has-leaving');
+                    card.classList.remove('has-leaving', 'ratings-vetoed');
                     card.removeAttribute('data-leaving');
                     return;
                 }
 
                 // Check if this item has scheduled deletion
-                const deletion = self.scheduledDeletionsCache[itemId.toLowerCase()];
+                const deletion = self.scheduledDeletionsCache[itemId.replace(/-/g,'').toLowerCase()];
                 if (deletion) {
                     const leavingText = (self.isVetoed(deletion) ? self.vetoText('suspended') : self.formatLeavingText(self.apiField(deletion, 'deleteAt')));
                     card.classList.add('has-leaving');
                     card.setAttribute('data-leaving', leavingText);
+                    card.classList.toggle('ratings-vetoed', self.isVetoed(deletion));
+                } else {
+                    card.classList.remove('has-leaving', 'ratings-vetoed');
+                    card.removeAttribute('data-leaving');
                 }
             });
         },
