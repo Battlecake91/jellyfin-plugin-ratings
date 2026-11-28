@@ -78,7 +78,7 @@ def main():
     assert field(public, "Version") == "10.11.11", public
     assert field(public, "StartupWizardCompleted") is False, "Not a fresh isolated server"
 
-    api("GET", "/Startup/User")
+    wait_for(lambda: api("GET", "/Startup/User") is not None, "startup wizard ready", 180)
     api("POST", "/Startup/User", body={"Name": "ratings-ci-admin", "Password": PASSWORD}, expected=(200, 204))
     api("POST", "/Startup/Configuration", body={"UICulture": "en-US", "MetadataCountryCode": "US", "PreferredMetadataLanguage": "en"}, expected=(200, 204))
     api("POST", "/Startup/RemoteAccess", body={"EnableRemoteAccess": False, "EnableAutomaticPortMapping": False}, expected=(200, 204))
@@ -152,7 +152,8 @@ def main():
 def after_restart():
     saved = json.loads(pathlib.Path(os.environ["RATINGS_CI_STATE"]).read_text())
     wait_for(lambda: api("GET", "/System/Info/Public"), "restarted server")
-    admin = field(login("ratings-ci-admin"), "AccessToken")
+    wait_for(lambda: api("GET", "/System/Ping") is not None, "HTTP API ready", 180)
+    admin = field(wait_for(lambda: login("ratings-ci-admin"), "administrator login after restart", 180), "AccessToken")
     viewer = field(login("ratings-ci-viewer"), "AccessToken")
     item_id, sid, rev, veto_id = (saved[k] for k in ("itemId", "scheduleId", "revision", "vetoId"))
     assert field(api("GET", "/Ratings/Admin/RemovalSchedules", admin), "ExecutionEnabled") is False
