@@ -8700,6 +8700,7 @@
          * Close chat window and moderator panel on page change
          */
         closeChatOnPageChange: function () {
+            if (!this.chatEnabled) return;
             // Close chat window if open
             if (this.chatOpen) {
                 const chatWindow = document.getElementById('chatWindow');
@@ -8721,7 +8722,8 @@
 
             // Re-check ban status after short delay to show notifications on new page
             const self = this;
-            setTimeout(function () {
+            clearTimeout(this._chatNavigationTimer);
+            this._chatNavigationTimer = setTimeout(function () {
                 self.checkChatBanStatus();
             }, 500);
         },
@@ -11695,8 +11697,7 @@
                 </svg><span id="requestMediaBadge" class="request-media-badge"></span>`;
 
                 // Update badge periodically
-                self.updateRequestBadge(btn);
-                setInterval(() => self.updateRequestBadge(btn), 30000); // Update every 30 seconds
+                self.startForegroundPoll('requests', 60000, () => self.updateRequestBadge());
 
                 // Create modal
                 const modal = document.createElement('div');
@@ -11870,6 +11871,8 @@
          * Manages notification session lifecycle
          */
         setupUserChangeListener: function () {
+            if (this._userChangeListenerStarted) return;
+            this._userChangeListenerStarted = true;
             const self = this;
             try {
                 // Store current user ID to detect changes
@@ -11888,6 +11891,13 @@
 
                             // Reset chat state on user change
                             self.resetChatOnUserChange();
+                            if (currentUserId && self.chatEnabled) {
+                                self.startChatHeartbeat();
+                                self.startBackgroundPolling();
+                                self.pollDMUnread();
+                            }
+                            self.scheduledDeletionsCache = {};
+                            self._latestMediaCache = null;
 
                             // Handle notification session lifecycle
                             if (lastUserId && !currentUserId) {
@@ -13381,8 +13391,7 @@
                         </svg><span id="latestMediaBadge" class="latest-media-badge"></span>`;
 
                         // Update badge count periodically
-                        self.updateLatestMediaBadge();
-                        setInterval(() => self.updateLatestMediaBadge(), 180000); // Update every 3 minutes (was 60s - eased to cut background DB load)
+                        self.startForegroundPoll('latestBadge', 180000, () => self.updateLatestMediaBadge());
 
                         // Create dropdown container
                         const dropdown = document.createElement('div');
@@ -13534,7 +13543,7 @@
          */
         updateLatestMediaBadge: function () {
             const self = this;
-            if (!window.ApiClient) return;
+            if (!this.isPollingActive()) return;
 
             const userId = ApiClient.getCurrentUserId();
             const baseUrl = ApiClient.serverAddress();
@@ -13550,7 +13559,7 @@
             // Fetch both: latest items and scheduled deletions. A recursive DateCreated sort is
             // measurably faster here than /Items/Latest (which does extra per-view/grouping work),
             // so we use it directly. This runs on a timer in the background; see the interval below.
-            Promise.all([
+            return Promise.all([
                 fetch(`${baseUrl}/Users/${userId}/Items?SortBy=DateCreated&SortOrder=Descending&IncludeItemTypes=Movie,Series,Episode&Recursive=true&Limit=50&Fields=DateCreated,SeriesId,Path,SeriesName`, {
                     method: 'GET',
                     credentials: 'include',
@@ -16539,23 +16548,43 @@
         /**
          * Initialize deletion badges system
          */
+        isPollingActive: function () {
+            return !document.hidden && document.hasFocus() && !!(window.ApiClient && ApiClient.getCurrentUserId());
+        },
+
+        startForegroundPoll: function (key, interval, task) {
+            this._foregroundPolls = this._foregroundPolls || new Map();
+            if (this._foregroundPolls.has(key)) return;
+            const job = { running: false, last: 0 };
+            const run = () => {
+                if (!this.isPollingActive() || job.running || Date.now() - job.last < interval) return;
+                job.running = true;
+                job.last = Date.now();
+                Promise.resolve().then(() => {
+                    if (this._foregroundPolls.get(key) === job && this.isPollingActive()) return task();
+                }).catch(() => {}).finally(() => { job.running = false; });
+            };
+            job.run = run;
+            job.timer = setInterval(run, interval);
+            this._foregroundPolls.set(key, job);
+            if (!this._foregroundPollWake) {
+                this._foregroundPollWake = () => this._foregroundPolls.forEach(p => p.run());
+                document.addEventListener('visibilitychange', this._foregroundPollWake);
+                window.addEventListener('focus', this._foregroundPollWake);
+            }
+            run();
+        },
+
+        stopForegroundPoll: function (key) {
+            const job = this._foregroundPolls?.get(key);
+            if (!job) return;
+            clearInterval(job.timer);
+            this._foregroundPolls.delete(key);
+        },
+
         initDeletionBadges: function () {
-            const self = this;
-
-            // Load scheduled deletions initially
-            setTimeout(() => {
-                self.loadScheduledDeletions();
-            }, 3000);
-
-            // Refresh every 5 minutes
-            setInterval(() => {
-                self.loadScheduledDeletions();
-            }, 5 * 60 * 1000);
-
-            // Update badges on page changes
-            setInterval(() => {
-                self.updateDeletionBadges();
-            }, 2000);
+            this.startForegroundPoll('deletions', 300000, () => this.loadScheduledDeletions());
+            this.startForegroundPoll('deletionDom', 2000, () => this.updateDeletionBadges());
         },
 
         /**
@@ -16568,9 +16597,11 @@
                 return;
             }
 
+            const userId = ApiClient.getCurrentUserId();
+            if (!userId) return;
             const baseUrl = ApiClient.serverAddress();
 
-            fetch(`${baseUrl}/Ratings/ScheduledDeletions`, {
+            return fetch(`${baseUrl}/Ratings/ScheduledDeletions`, {
                 method: 'GET',
                 credentials: 'include',
                 headers: this.getChatAuthHeaders()
@@ -16580,7 +16611,7 @@
                 return response.json();
             })
             .then(deletions => {
-                if (!deletions || !Array.isArray(deletions)) return;
+                if (ApiClient.getCurrentUserId() !== userId || !deletions || !Array.isArray(deletions)) return;
                 // Build cache by itemId
                 self.scheduledDeletionsCache = {};
                 deletions.forEach(d => {
@@ -19958,13 +19989,16 @@
                 btn = document.getElementById('requestMediaBtn');
                 if (!btn) return; // Still not found, exit silently
             }
+            if (!this.isPollingActive()) return;
+            const userId = ApiClient.getCurrentUserId();
             try {
                 // Check if user is admin first, then fetch appropriate data
-                this.checkIfAdmin().then(isAdmin => {
+                return this.checkIfAdmin().then(isAdmin => {
                     const requestsPromise = isAdmin ? this.fetchAllRequests() : this.fetchMyRequests();
                     const deletionPromise = isAdmin ? this.fetchDeletionRequests() : Promise.resolve([]);
 
-                    Promise.all([requestsPromise, deletionPromise]).then(([requests, deletionRequests]) => {
+                    return Promise.all([requestsPromise, deletionPromise]).then(([requests, deletionRequests]) => {
+                        if (ApiClient.getCurrentUserId() !== userId) return;
                         let count = 0;
 
                         // Read through apiField: Jellyfin 12 sends these camelCase (status, id)
@@ -20473,24 +20507,7 @@
          * Start polling for new notifications
          */
         startNotificationPolling: function () {
-            const self = this;
-
-            // Poll every 10 seconds, but not while the tab is hidden.
-            this.notificationPollingInterval = setInterval(() => {
-                if (!document.hidden) {
-                    self.checkForNewNotifications();
-                }
-            }, 10000);
-
-            // Catch up once when the tab is brought back to the foreground.
-            document.addEventListener('visibilitychange', () => {
-                if (!document.hidden) {
-                    self.checkForNewNotifications();
-                }
-            });
-
-            // Also check immediately
-            this.checkForNewNotifications();
+            this.startForegroundPoll('notifications', 30000, () => this.checkForNewNotifications());
         },
 
         /**
@@ -20499,6 +20516,7 @@
          */
         checkForNewNotifications: function () {
             const self = this;
+            if (!this.isPollingActive() || this._notificationInFlight) return;
 
             // Check if user has disabled notifications via toggle
             if (this.userNotificationsEnabled === false) {
@@ -20527,7 +20545,9 @@
             const since = this.lastNotificationCheck || new Date().toISOString();
 
 
-            fetch(`${baseUrl}/Ratings/Notifications?since=${encodeURIComponent(since)}`, {
+            const checkedAt = new Date().toISOString();
+            this._notificationInFlight = true;
+            return fetch(`${baseUrl}/Ratings/Notifications?since=${encodeURIComponent(since)}`, {
                 method: 'GET',
                 credentials: 'include',
                 headers: this.getChatAuthHeaders()
@@ -20540,6 +20560,7 @@
                 })
                 .then(notifications => {
 
+                    if (ApiClient.getCurrentUserId() !== currentUserId) return;
                     if (notifications && notifications.length > 0) {
                         notifications.forEach(notification => {
                             // Don't show duplicates
@@ -20556,24 +20577,21 @@
                     }
 
                     // Update last check time
-                    self.lastNotificationCheck = new Date().toISOString();
+                    self.lastNotificationCheck = checkedAt;
 
                     // Persist session state to sessionStorage
                     self.saveNotificationSession();
                 })
                 .catch(err => {
                     console.error('RatingsPlugin: Error checking for notifications:', err);
-                });
+                }).finally(() => { self._notificationInFlight = false; });
         },
 
         /**
          * Stop notification polling
          */
         stopNotificationPolling: function () {
-            if (this.notificationPollingInterval) {
-                clearInterval(this.notificationPollingInterval);
-                this.notificationPollingInterval = null;
-            }
+            this.stopForegroundPoll('notifications');
         },
 
         /**
@@ -23357,6 +23375,7 @@
          * Toggle chat window
          */
         toggleChat: function () {
+            if (!this.chatEnabled) return;
             const self = this;
             const chatWindow = document.getElementById('chatWindow');
             this.chatOpen = !this.chatOpen;
@@ -23365,8 +23384,6 @@
                 chatWindow.classList.add('visible');
                 this.chatInitialLoad = true; // Flag for initial scroll to bottom
                 this.startChatPolling();
-                this.loadChatMessages();
-                this.loadOnlineUsers();
                 // Initialize DM system
                 this.initDMSystem();
                 // Mark public chat as read on server
@@ -23400,50 +23417,19 @@
          * Start chat message polling
          */
         startChatPolling: function () {
-            const self = this;
+            if (!this.chatEnabled) return;
             this.stopChatPolling();
-
-            // Full fetch once so the window is populated, then incremental ?since= polls.
             this._chatSince = null;
-            this.loadChatMessages(true);
-            this.loadOnlineUsers();
-
-            this.chatPollingInterval = setInterval(function () {
-                self.loadChatMessages();
-            }, 2000);
-
-            // The online-user list changes far more slowly than the message stream; it used to be
-            // refetched on the same 2 s tick, doubling the request rate for every open client.
-            this.chatUsersPollingInterval = setInterval(function () {
-                self.loadOnlineUsers();
-            }, 15000);
-
-            // Catch up in one shot when the tab comes back, since polling pauses while hidden.
-            if (!this._chatVisibilityHandler) {
-                this._chatVisibilityHandler = function () {
-                    if (!document.hidden && self.chatPollingInterval) {
-                        self.loadChatMessages();
-                        self.loadOnlineUsers();
-                    }
-                };
-
-                document.addEventListener('visibilitychange', this._chatVisibilityHandler);
-            }
+            this.startForegroundPoll('chatMessages', 2000, () => this.loadChatMessages());
+            this.startForegroundPoll('chatUsers', 15000, () => this.loadOnlineUsers());
         },
 
         /**
          * Stop chat polling
          */
         stopChatPolling: function () {
-            if (this.chatPollingInterval) {
-                clearInterval(this.chatPollingInterval);
-                this.chatPollingInterval = null;
-            }
-
-            if (this.chatUsersPollingInterval) {
-                clearInterval(this.chatUsersPollingInterval);
-                this.chatUsersPollingInterval = null;
-            }
+            this.stopForegroundPoll('chatMessages');
+            this.stopForegroundPoll('chatUsers');
         },
 
         /**
@@ -23468,6 +23454,9 @@
             // Stop polling
             this.stopChatPolling();
             this.stopBackgroundPolling();
+            this.stopForegroundPoll('chatHeartbeat');
+            this.stopForegroundPoll('chatDM');
+            clearTimeout(this._chatNavigationTimer);
 
             // Clear chat state
             this.chatMessages = [];
@@ -23681,31 +23670,17 @@
          * Start background polling for unread badge (runs even when chat is closed)
          */
         startBackgroundPolling: function () {
-            const self = this;
-            // Stop any existing background polling
-            this.stopBackgroundPolling();
-
-            // Initial check
-            this.checkUnreadMessages();
-
-            // Poll every 10 seconds for new messages (when chat is closed).
-            // Skipped while the tab is hidden - a backgrounded tab kept hitting the server every
-            // 10 s for a badge nobody can see.
-            this.chatBackgroundPollingInterval = setInterval(function () {
-                if (!self.chatOpen && !document.hidden) {
-                    self.checkUnreadMessages();
-                }
-            }, 10000);
+            if (!this.chatEnabled) return;
+            this.startForegroundPoll('chatUnread', 30000, () => {
+                if (!this.chatOpen) return this.checkUnreadMessages();
+            });
         },
 
         /**
          * Stop background polling
          */
         stopBackgroundPolling: function () {
-            if (this.chatBackgroundPollingInterval) {
-                clearInterval(this.chatBackgroundPollingInterval);
-                this.chatBackgroundPollingInterval = null;
-            }
+            this.stopForegroundPoll('chatUnread');
         },
 
         /**
@@ -23713,10 +23688,10 @@
          */
         checkUnreadMessages: function () {
             const self = this;
-            if (!window.ApiClient) return;
+            if (!this.chatEnabled || !this.isPollingActive()) return;
 
             const baseUrl = ApiClient.serverAddress();
-            fetch(baseUrl + '/Ratings/Chat/Public/Unread', {
+            return fetch(baseUrl + '/Ratings/Chat/Public/Unread', {
                 method: 'GET',
                 credentials: 'include',
                 headers: this.getChatAuthHeaders()
@@ -23734,12 +23709,13 @@
          * Start heartbeat for presence
          */
         startChatHeartbeat: function () {
+            if (!this.chatEnabled) return;
             const self = this;
             const heartbeat = function () {
-                if (!window.ApiClient) return;
+                if (!self.chatEnabled || !self.isPollingActive()) return;
                 const baseUrl = ApiClient.serverAddress();
                 // Server determines admin status - no need to send from client
-                fetch(baseUrl + '/Ratings/Chat/Heartbeat', {
+                return fetch(baseUrl + '/Ratings/Chat/Heartbeat', {
                     method: 'POST',
                     credentials: 'include',
                     headers: self.getChatAuthHeaders(),
@@ -23760,8 +23736,7 @@
                 })
                 .catch(function () {});
             };
-            heartbeat();
-            setInterval(heartbeat, 30000);
+            this.startForegroundPoll('chatHeartbeat', 30000, heartbeat);
         },
 
         /**
@@ -23769,9 +23744,9 @@
          */
         checkChatBanStatus: function () {
             const self = this;
-            if (!window.ApiClient) return;
+            if (!this.chatEnabled || !this.isPollingActive()) return;
             const baseUrl = ApiClient.serverAddress();
-            fetch(baseUrl + '/Ratings/Chat/BanStatus', {
+            return fetch(baseUrl + '/Ratings/Chat/BanStatus', {
                 method: 'GET',
                 credentials: 'include',
                 headers: this.getChatAuthHeaders()
@@ -23858,7 +23833,7 @@
          */
         loadChatMessages: function (force) {
             const self = this;
-            if (!window.ApiClient) return;
+            if (!this.chatEnabled || !this.isPollingActive()) return;
 
             // Don't poll a tab nobody is looking at.
             if (document.hidden && !force) return;
@@ -23869,7 +23844,7 @@
                 url += '&since=' + encodeURIComponent(this._chatSince);
             }
 
-            fetch(url, {
+            return fetch(url, {
                 method: 'GET',
                 credentials: 'include',
                 headers: this.getChatAuthHeaders()
@@ -23924,9 +23899,9 @@
          */
         loadOnlineUsers: function () {
             const self = this;
-            if (!window.ApiClient) return;
+            if (!this.chatEnabled || !this.isPollingActive()) return;
             const baseUrl = ApiClient.serverAddress();
-            fetch(baseUrl + '/Ratings/Chat/Users/Online', {
+            return fetch(baseUrl + '/Ratings/Chat/Users/Online', {
                 method: 'GET',
                 credentials: 'include',
                 headers: this.getChatAuthHeaders()
@@ -26975,23 +26950,15 @@
          * Poll for unread DM count (runs even when chat is closed)
          */
         pollDMUnread: function () {
-            // Prevent duplicate intervals
-            if (this.dmPollingStarted) return;
-            this.dmPollingStarted = true;
-
-            const self = this;
-            // Initial load
-            this.loadDMUnreadCount();
-            // Poll every 5 seconds
-            setInterval(function () {
-                self.loadDMUnreadCount();
-            }, 5000);
+            if (!this.chatEnabled) return;
+            this.startForegroundPoll('chatDM', 30000, () => this.loadDMUnreadCount());
         },
 
         /**
          * Load unread DM count - counts unique senders, not messages
          */
         loadDMUnreadCount: async function () {
+            if (!this.chatEnabled || !this.isPollingActive()) return;
             try {
                 const response = await this.apiRequest('/Ratings/Chat/DM/Conversations');
                 if (response && Array.isArray(response)) {

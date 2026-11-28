@@ -20,3 +20,6 @@ Capture 180-second windows with the same user/library/home page: focused idle, v
 ## Acceptance
 
 Zero chat background requests with chat disabled, no unnecessary periodic requests while hidden or unfocused, single timer per job, no concurrent duplicate calls, correct catch-up when active. Report measured endpoint timings and CPU before/after rather than claiming causality from static analysis. Keep physical deletion tests green and verify external integration before production approval.
+
+## Polling implementation
+Foreground scheduler for notification, request, latest badge, deletion badge and chat jobs. Chat navigation and background entry points gated; timer handles managed; popup notification interval 30s, requests 60s. User-change cleanup. Production samples included two clients (18 notifications each) and playback; duplicate notification frequency not proven. Build/browser verification pending. Native latest media query still present until next commit.
