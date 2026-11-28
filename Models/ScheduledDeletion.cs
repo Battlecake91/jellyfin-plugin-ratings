@@ -1,4 +1,5 @@
 using System;
+using Jellyfin.Plugin.Ratings.Data;
 using System.Text.Json.Serialization;
 
 namespace Jellyfin.Plugin.Ratings.Models
@@ -13,6 +14,12 @@ namespace Jellyfin.Plugin.Ratings.Models
         /// </summary>
         [JsonPropertyName("id")]
         public Guid Id { get; set; }
+
+        [JsonPropertyName("state")]
+        public RemovalState State { get; set; }
+
+        [JsonPropertyName("revision")]
+        public int Revision { get; set; }
 
         /// <summary>
         /// Gets or sets the item ID of the media to be deleted.

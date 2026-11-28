@@ -4129,6 +4129,10 @@ namespace Jellyfin.Plugin.Ratings.Api
 
                 return Ok(result);
             }
+            catch (RemovalConflictException ex)
+            {
+                return Conflict(ex.Message);
+            }
             catch (Exception ex)
             {
                 _logger.LogError(ex, "Error scheduling deletion for item {ItemId}", itemId);
@@ -4174,6 +4178,10 @@ namespace Jellyfin.Plugin.Ratings.Api
 
                 return Ok(new { success = true });
             }
+            catch (RemovalConflictException ex)
+            {
+                return Conflict(ex.Message);
+            }
             catch (Exception ex)
             {
                 _logger.LogError(ex, "Error cancelling scheduled deletion for item {ItemId}", itemId);
@@ -4206,7 +4214,7 @@ namespace Jellyfin.Plugin.Ratings.Api
 
                 var deletions = _repository.GetAllScheduledDeletions();
                 var keepCounts = _repository.GetAllKeepRequestCounts();
-                var autoCancelThreshold = config?.AutoCancelDeletionThreshold ?? 0;
+                var autoCancelThreshold = 1;
 
                 // Check if current user is admin
                 var user = _userManager.GetUserById(userId);
@@ -4225,6 +4233,8 @@ namespace Jellyfin.Plugin.Ratings.Api
                     d.DeleteAt,
                     d.IsCancelled,
                     d.CancelledAt,
+                    d.State,
+                    d.Revision,
                     KeepRequestCount = keepCounts.TryGetValue(d.ItemId, out var count) ? count : 0,
                     AutoCancelThreshold = autoCancelThreshold,
                     UserHasRequested = _repository.HasUserRequestedKeep(d.ItemId, userId),
@@ -4272,59 +4282,17 @@ namespace Jellyfin.Plugin.Ratings.Api
                     return NotFound("No scheduled deletion found for this item");
                 }
 
-                // Check if user already requested today
-                if (_repository.HasUserRequestedKeepToday(itemId, userId))
-                {
-                    return BadRequest("You have already requested to keep this item today");
-                }
-
-                // Get username
                 var user = _userManager.GetUserById(userId);
-                var username = user?.Username ?? "Unknown";
-
-                // Create keep request
-                var keepRequest = new KeepRequest
-                {
-                    ItemId = itemId,
-                    UserId = userId,
-                    Username = username
-                };
-
-                var result = await _repository.AddKeepRequestAsync(keepRequest).ConfigureAwait(false);
-                if (result == null)
-                {
-                    return BadRequest("Failed to add keep request");
-                }
-
-                _logger.LogInformation("User {UserId} ({Username}) requested to keep item {ItemId}", userId, username, itemId);
-
-                // Check if auto-cancel threshold is reached
-                var keepCount = _repository.GetKeepRequestCount(itemId);
-                var threshold = config?.AutoCancelDeletionThreshold ?? 0;
-
-                if (threshold > 0 && keepCount >= threshold)
-                {
-                    // Auto-cancel the deletion
-                    await _repository.CancelDeletionAsync(itemId).ConfigureAwait(false);
-                    _logger.LogInformation("Auto-cancelled deletion for item {ItemId} due to {Count} keep requests (threshold: {Threshold})",
-                        itemId, keepCount, threshold);
-
-                    return Ok(new
-                    {
-                        Success = true,
-                        Message = "Request submitted. Deletion has been automatically cancelled!",
-                        AutoCancelled = true,
-                        KeepRequestCount = keepCount
-                    });
-                }
-
-                return Ok(new
-                {
-                    Success = true,
-                    Message = "Request submitted successfully",
-                    AutoCancelled = false,
-                    KeepRequestCount = keepCount
-                });
+                if (user == null) return Unauthorized("User not found");
+                var veto = _repository.RemovalLedger.Submit(deletion.Id, deletion.Revision,
+                    userId, user.Username, null, DateTimeOffset.UtcNow);
+                return Ok(new { Success = true, Message = "Veto recorded. Deletion suspended pending review.",
+                    AutoCancelled = true, State = RemovalState.Vetoed, VetoId = veto.Id,
+                    KeepRequestCount = _repository.GetKeepRequestCount(itemId) });
+            }
+            catch (RemovalConflictException ex)
+            {
+                return Conflict(ex.Message);
             }
             catch (Exception ex)
             {
@@ -4838,7 +4806,7 @@ namespace Jellyfin.Plugin.Ratings.Api
                 {
                     "ratings.json",
                     "media_requests.json",
-                    "scheduled_deletions.json",
+                    "veto_ledger.json",
                     "deletion_requests.json",
                     "user_bans.json",
                     "chat_messages.json",
@@ -4925,7 +4893,7 @@ namespace Jellyfin.Plugin.Ratings.Api
                 {
                     { "ratings", "ratings.json" },
                     { "media_requests", "media_requests.json" },
-                    { "scheduled_deletions", "scheduled_deletions.json" },
+
                     { "deletion_requests", "deletion_requests.json" },
                     { "user_bans", "user_bans.json" },
                     { "chat_messages", "chat_messages.json" },
@@ -4959,7 +4927,7 @@ namespace Jellyfin.Plugin.Ratings.Api
                 await _repository.ReloadAllDataAsync().ConfigureAwait(false);
 
                 _logger.LogInformation("Backup imported successfully. {Count} data files restored.", importedCount);
-                return Ok(new { success = true, message = $"Imported {importedCount} data files. Please restart Jellyfin for full effect." });
+                return Ok(new { success = true, message = $"Imported {importedCount} data files. Removal ledger was not restored; offline recovery required. Please restart Jellyfin for full effect." });
             }
             catch (Exception ex)
             {

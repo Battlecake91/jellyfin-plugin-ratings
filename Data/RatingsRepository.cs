@@ -65,7 +65,7 @@ namespace Jellyfin.Plugin.Ratings.Data
         private Dictionary<Guid, QualityRequest> _qualityRequests;
         private Dictionary<Guid, BugReport> _bugReports;
         private List<NewMediaNotification> _notifications;
-        private Dictionary<Guid, ScheduledDeletion> _scheduledDeletions;
+        private readonly VetoLedger _vetoLedger;
         private Dictionary<Guid, DeletionRequest> _deletionRequests;
         private Dictionary<Guid, UserBan> _userBans;
         private List<ChatMessage> _chatMessages;
@@ -89,7 +89,6 @@ namespace Jellyfin.Plugin.Ratings.Data
         private List<ModeratorAction> _moderatorActions;
         private Dictionary<Guid, UserStyleOverride> _userStyleOverrides;
         private Dictionary<Guid, MediaQuota> _mediaQuotas;
-        private List<KeepRequest> _keepRequests;
 
         // Duplicate groups an admin marked "Keep both", as sorted item-id signatures (see
         // DuplicateGroupSignature). Keyed on the exact set of copies, so a new third copy of the same
@@ -118,7 +117,6 @@ namespace Jellyfin.Plugin.Ratings.Data
             _qualityRequests = new Dictionary<Guid, QualityRequest>();
             _bugReports = new Dictionary<Guid, BugReport>();
             _notifications = new List<NewMediaNotification>();
-            _scheduledDeletions = new Dictionary<Guid, ScheduledDeletion>();
             _deletionRequests = new Dictionary<Guid, DeletionRequest>();
             _userBans = new Dictionary<Guid, UserBan>();
             _chatMessages = new List<ChatMessage>();
@@ -129,7 +127,6 @@ namespace Jellyfin.Plugin.Ratings.Data
             _moderatorActions = new List<ModeratorAction>();
             _userStyleOverrides = new Dictionary<Guid, UserStyleOverride>();
             _mediaQuotas = new Dictionary<Guid, MediaQuota>();
-            _keepRequests = new List<KeepRequest>();
             _keptDuplicateGroups = new HashSet<string>(StringComparer.Ordinal);
             _reviewComments = new Dictionary<Guid, ReviewComment>();
             _notifiedItems = new Dictionary<Guid, DateTime>();
@@ -140,6 +137,8 @@ namespace Jellyfin.Plugin.Ratings.Data
                 Directory.CreateDirectory(_dataPath);
             }
 
+            _vetoLedger = VetoLedger.OpenOrMigrate(_dataPath);
+
             // Load all persisted data in parallel to cut startup/first-use latency.
             // Each loader reads its own file into its own collection, so they are independent.
             System.Threading.Tasks.Parallel.Invoke(
@@ -147,7 +146,6 @@ namespace Jellyfin.Plugin.Ratings.Data
                 LoadMediaRequests,
                 LoadQualityRequests,
                 LoadBugReports,
-                LoadScheduledDeletions,
                 LoadDeletionRequests,
                 LoadUserBans,
                 LoadChatMessages,
@@ -159,7 +157,6 @@ namespace Jellyfin.Plugin.Ratings.Data
                 LoadModeratorActions,
                 LoadUserStyleOverrides,
                 LoadMediaQuotas,
-                LoadKeepRequests,
                 LoadKeptDuplicateGroups,
                 LoadReviewLikes,
                 LoadReviewComments,
@@ -206,7 +203,6 @@ namespace Jellyfin.Plugin.Ratings.Data
             {
                 LoadRatings();
                 LoadMediaRequests();
-                LoadScheduledDeletions();
                 LoadDeletionRequests();
                 LoadUserBans();
                 LoadChatMessages();
@@ -1550,185 +1546,39 @@ namespace Jellyfin.Plugin.Ratings.Data
 
         // Scheduled Deletion Methods
 
-        /// <summary>
-        /// Loads scheduled deletions from disk.
-        /// </summary>
-        private void LoadScheduledDeletions()
+        /// <summary>Authoritative removal ledger (single repository owner).</summary>
+        public VetoLedger RemovalLedger => _vetoLedger;
+
+        private static ScheduledDeletion ProjectSchedule(RemovalSchedule s) => new()
         {
-            try
-            {
-                var deletionsFile = Path.Combine(_dataPath, "scheduled_deletions.json");
-                if (File.Exists(deletionsFile))
-                {
-                    var json = File.ReadAllText(deletionsFile);
-                    var deletions = JsonSerializer.Deserialize<List<ScheduledDeletion>>(json, ReadOptions);
-                    if (deletions != null)
-                    {
-                        _scheduledDeletions = deletions.ToDictionary(d => d.ItemId);
-                        _logger.LogInformation("Loaded {Count} scheduled deletions from disk", _scheduledDeletions.Count);
-                    }
-                }
-            }
-            catch (Exception ex)
-            {
-                _logger.LogError(ex, "Error loading scheduled deletions from disk");
-            }
+            Id = s.Id, ItemId = s.ItemId, ItemTitle = s.ItemTitle, ItemType = s.ItemType,
+            ScheduledByUserId = s.ScheduledByUserId, ScheduledByUsername = s.ScheduledByUsername,
+            ScheduledAt = s.ScheduledAt.UtcDateTime, DeleteAt = s.DeleteAt.UtcDateTime,
+            IsCancelled = s.State == RemovalState.Cancelled, State = s.State, Revision = s.Revision
+        };
+
+        public Task<ScheduledDeletion> ScheduleDeletionAsync(ScheduledDeletion deletion) =>
+            Task.FromResult(ProjectSchedule(_vetoLedger.Schedule(deletion.ItemId, deletion.ItemTitle,
+                deletion.ItemType, deletion.ScheduledByUserId, deletion.ScheduledByUsername,
+                deletion.DeleteAt, DateTimeOffset.UtcNow)));
+
+        public Task<bool> CancelDeletionAsync(Guid itemId)
+        {
+            var s = GetScheduledDeletion(itemId);
+            if (s == null) return Task.FromResult(false);
+            _vetoLedger.Cancel(s.Id, s.Revision);
+            return Task.FromResult(true);
         }
 
-        /// <summary>
-        /// Saves scheduled deletions to disk.
-        /// </summary>
-        private Task SaveScheduledDeletionsAsync()
-        {
-            List<ScheduledDeletion> snapshot;
-            lock (_lock)
-            {
-                snapshot = _scheduledDeletions.Values.ToList();
-            }
+        public ScheduledDeletion? GetScheduledDeletion(Guid itemId) =>
+            GetAllScheduledDeletions().SingleOrDefault(s => s.ItemId == itemId);
 
-            return WriteJsonAtomicAsync("scheduled_deletions.json", snapshot, _deletionsWriteLock, "scheduled deletions");
-        }
+        public List<ScheduledDeletion> GetAllScheduledDeletions() =>
+            _vetoLedger.Schedules().Where(s => s.State == RemovalState.Scheduled || s.State == RemovalState.Vetoed)
+                .OrderBy(s => s.DeleteAt).Select(ProjectSchedule).ToList();
 
-        /// <summary>
-        /// Schedules a media item for deletion.
-        /// </summary>
-        /// <param name="deletion">The scheduled deletion data.</param>
-        /// <returns>The created scheduled deletion.</returns>
-        public async Task<ScheduledDeletion> ScheduleDeletionAsync(ScheduledDeletion deletion)
-        {
-            lock (_lock)
-            {
-                // If item already has a scheduled deletion, update it
-                if (_scheduledDeletions.ContainsKey(deletion.ItemId))
-                {
-                    var existing = _scheduledDeletions[deletion.ItemId];
-                    existing.DeleteAt = deletion.DeleteAt;
-                    existing.ScheduledAt = DateTime.UtcNow;
-                    existing.ScheduledByUserId = deletion.ScheduledByUserId;
-                    existing.ScheduledByUsername = deletion.ScheduledByUsername;
-                    existing.IsCancelled = false;
-                    existing.CancelledAt = null;
-                    _ = SaveScheduledDeletionsAsync();
-                    return existing;
-                }
-
-                _scheduledDeletions[deletion.ItemId] = deletion;
-                _ = SaveScheduledDeletionsAsync();
-                return deletion;
-            }
-        }
-
-        /// <summary>
-        /// Cancels a scheduled deletion.
-        /// </summary>
-        /// <param name="itemId">The item ID.</param>
-        /// <returns>True if cancelled, false if not found.</returns>
-        public async Task<bool> CancelDeletionAsync(Guid itemId)
-        {
-            bool found;
-            lock (_lock)
-            {
-                if (_scheduledDeletions.ContainsKey(itemId))
-                {
-                    var deletion = _scheduledDeletions[itemId];
-                    deletion.IsCancelled = true;
-                    deletion.CancelledAt = DateTime.UtcNow;
-                    _ = SaveScheduledDeletionsAsync();
-                    found = true;
-                }
-                else
-                {
-                    found = false;
-                }
-            }
-
-            // Clean up keep requests when deletion is cancelled
-            if (found)
-            {
-                await RemoveKeepRequestsForItemAsync(itemId).ConfigureAwait(false);
-            }
-
-            return found;
-        }
-
-        /// <summary>
-        /// Gets the scheduled deletion for an item.
-        /// </summary>
-        /// <param name="itemId">The item ID.</param>
-        /// <returns>The scheduled deletion or null if not found.</returns>
-        public ScheduledDeletion? GetScheduledDeletion(Guid itemId)
-        {
-            lock (_lock)
-            {
-                if (_scheduledDeletions.ContainsKey(itemId) && !_scheduledDeletions[itemId].IsCancelled)
-                {
-                    return _scheduledDeletions[itemId];
-                }
-
-                return null;
-            }
-        }
-
-        /// <summary>
-        /// Gets all active (non-cancelled) scheduled deletions.
-        /// </summary>
-        /// <returns>List of active scheduled deletions.</returns>
-        public List<ScheduledDeletion> GetAllScheduledDeletions()
-        {
-            lock (_lock)
-            {
-                return _scheduledDeletions.Values
-                    .Where(d => !d.IsCancelled)
-                    .OrderBy(d => d.DeleteAt)
-                    .ToList();
-            }
-        }
-
-        /// <summary>
-        /// Gets scheduled deletions that are due for execution.
-        /// </summary>
-        /// <returns>List of due deletions.</returns>
-        public List<ScheduledDeletion> GetPendingDeletions()
-        {
-            lock (_lock)
-            {
-                var now = DateTime.UtcNow;
-                return _scheduledDeletions.Values
-                    .Where(d => !d.IsCancelled && d.DeleteAt <= now)
-                    .ToList();
-            }
-        }
-
-        /// <summary>
-        /// Removes a scheduled deletion record (after successful deletion or cleanup).
-        /// </summary>
-        /// <param name="itemId">The item ID.</param>
-        /// <returns>True if removed, false if not found.</returns>
-        public async Task<bool> RemoveDeletionAsync(Guid itemId)
-        {
-            bool found;
-            lock (_lock)
-            {
-                if (_scheduledDeletions.ContainsKey(itemId))
-                {
-                    _scheduledDeletions.Remove(itemId);
-                    _ = SaveScheduledDeletionsAsync();
-                    found = true;
-                }
-                else
-                {
-                    found = false;
-                }
-            }
-
-            // Clean up keep requests when deletion is removed
-            if (found)
-            {
-                await RemoveKeepRequestsForItemAsync(itemId).ConfigureAwait(false);
-            }
-
-            return found;
-        }
+        public List<ScheduledDeletion> GetPendingDeletions() =>
+            GetAllScheduledDeletions().Where(s => s.State == RemovalState.Scheduled && s.DeleteAt <= DateTime.UtcNow).ToList();
 
         // Keep Request Methods (for "Ask to not delete" feature)
 
@@ -1831,45 +1681,6 @@ namespace Jellyfin.Plugin.Ratings.Data
             }
 
             return WriteJsonAtomicAsync("kept_duplicate_groups.json", snapshot, _keepRequestsWriteLock, "kept duplicate groups");
-        }
-
-        /// <summary>
-        /// Loads keep requests from disk.
-        /// </summary>
-        private void LoadKeepRequests()
-        {
-            try
-            {
-                var filePath = Path.Combine(_dataPath, "keep_requests.json");
-                if (File.Exists(filePath))
-                {
-                    var json = File.ReadAllText(filePath);
-                    var requests = JsonSerializer.Deserialize<List<KeepRequest>>(json, ReadOptions);
-                    if (requests != null)
-                    {
-                        _keepRequests = requests;
-                        _logger.LogInformation("Loaded {Count} keep requests from disk", _keepRequests.Count);
-                    }
-                }
-            }
-            catch (Exception ex)
-            {
-                _logger.LogError(ex, "Error loading keep requests from disk");
-            }
-        }
-
-        /// <summary>
-        /// Saves keep requests to disk.
-        /// </summary>
-        private Task SaveKeepRequestsAsync()
-        {
-            List<KeepRequest> snapshot;
-            lock (_lock)
-            {
-                snapshot = _keepRequests.ToList();
-            }
-
-            return WriteJsonAtomicAsync("keep_requests.json", snapshot, _keepRequestsWriteLock, "keep requests");
         }
 
         /// <summary>
@@ -2250,126 +2061,14 @@ namespace Jellyfin.Plugin.Ratings.Data
             }
         }
 
-        /// <summary>
-        /// Adds a keep request for an item.
-        /// </summary>
-        /// <param name="request">The keep request.</param>
-        /// <returns>The created keep request, or null if user already requested today.</returns>
-        public async Task<KeepRequest?> AddKeepRequestAsync(KeepRequest request)
-        {
-            lock (_lock)
-            {
-                // Check if user already requested for this item today
-                var today = DateTime.UtcNow.Date;
-                var existingToday = _keepRequests.Any(r =>
-                    r.ItemId == request.ItemId &&
-                    r.UserId == request.UserId &&
-                    r.RequestedAt.Date == today);
+        private VetoRecord[] OpenVetoes() => _vetoLedger.Vetoes().Where(v => v.Decision == null).ToArray();
 
-                if (existingToday)
-                {
-                    return null; // User already requested today
-                }
-
-                _keepRequests.Add(request);
-            }
-
-            _ = SaveKeepRequestsAsync();
-            return request;
-        }
-
-        /// <summary>
-        /// Gets the count of keep requests for an item.
-        /// </summary>
-        /// <param name="itemId">The item ID.</param>
-        /// <returns>Number of keep requests.</returns>
-        public int GetKeepRequestCount(Guid itemId)
-        {
-            lock (_lock)
-            {
-                return _keepRequests.Count(r => r.ItemId == itemId);
-            }
-        }
-
-        /// <summary>
-        /// Gets all keep requests for an item.
-        /// </summary>
-        /// <param name="itemId">The item ID.</param>
-        /// <returns>List of keep requests.</returns>
-        public List<KeepRequest> GetKeepRequestsForItem(Guid itemId)
-        {
-            lock (_lock)
-            {
-                return _keepRequests.Where(r => r.ItemId == itemId).ToList();
-            }
-        }
-
-        /// <summary>
-        /// Checks if a user has already requested to keep an item today.
-        /// </summary>
-        /// <param name="itemId">The item ID.</param>
-        /// <param name="userId">The user ID.</param>
-        /// <returns>True if user already requested today.</returns>
-        public bool HasUserRequestedKeepToday(Guid itemId, Guid userId)
-        {
-            lock (_lock)
-            {
-                var today = DateTime.UtcNow.Date;
-                return _keepRequests.Any(r =>
-                    r.ItemId == itemId &&
-                    r.UserId == userId &&
-                    r.RequestedAt.Date == today);
-            }
-        }
-
-        /// <summary>
-        /// Checks if a user has ever requested to keep an item.
-        /// </summary>
-        /// <param name="itemId">The item ID.</param>
-        /// <param name="userId">The user ID.</param>
-        /// <returns>True if user has requested.</returns>
-        public bool HasUserRequestedKeep(Guid itemId, Guid userId)
-        {
-            lock (_lock)
-            {
-                return _keepRequests.Any(r => r.ItemId == itemId && r.UserId == userId);
-            }
-        }
-
-        /// <summary>
-        /// Removes all keep requests for an item (when deletion is cancelled or executed).
-        /// </summary>
-        /// <param name="itemId">The item ID.</param>
-        /// <returns>Number of requests removed.</returns>
-        public async Task<int> RemoveKeepRequestsForItemAsync(Guid itemId)
-        {
-            int removed;
-            lock (_lock)
-            {
-                removed = _keepRequests.RemoveAll(r => r.ItemId == itemId);
-            }
-
-            if (removed > 0)
-            {
-                _ = SaveKeepRequestsAsync();
-            }
-
-            return removed;
-        }
-
-        /// <summary>
-        /// Gets keep request counts for multiple items.
-        /// </summary>
-        /// <returns>Dictionary of item IDs to request counts.</returns>
-        public Dictionary<Guid, int> GetAllKeepRequestCounts()
-        {
-            lock (_lock)
-            {
-                return _keepRequests
-                    .GroupBy(r => r.ItemId)
-                    .ToDictionary(g => g.Key, g => g.Count());
-            }
-        }
+        public int GetKeepRequestCount(Guid itemId) => OpenVetoes().Count(v => v.ItemId == itemId);
+        public bool HasUserRequestedKeep(Guid itemId, Guid userId) =>
+            OpenVetoes().Any(v => v.ItemId == itemId && v.UserId == userId);
+        public bool HasUserRequestedKeepToday(Guid itemId, Guid userId) => HasUserRequestedKeep(itemId, userId);
+        public Dictionary<Guid, int> GetAllKeepRequestCounts() =>
+            OpenVetoes().GroupBy(v => v.ItemId).ToDictionary(g => g.Key, g => g.Count());
 
         // Deletion Request Methods
 

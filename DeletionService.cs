@@ -132,15 +132,20 @@ namespace Jellyfin.Plugin.Ratings
 
                 foreach (var deletion in pendingDeletions)
                 {
+                    bool claimed = false;
                     try
                     {
+                        if (!_repository.RemovalLedger.TryClaim(deletion.Id, deletion.Revision, DateTimeOffset.UtcNow))
+                            continue;
+                        claimed = true;
                         // Get the item from library
                         var item = _libraryManager.GetItemById(deletion.ItemId);
 
                         if (item == null)
                         {
                             _logger.LogWarning("Item {ItemId} ({Title}) not found in library - may have been deleted manually. Removing deletion record.", deletion.ItemId, deletion.ItemTitle);
-                            await _repository.RemoveDeletionAsync(deletion.ItemId).ConfigureAwait(false);
+                            _repository.RemovalLedger.Complete(deletion.Id, deletion.Revision, true);
+                        claimed = false;
                             continue;
                         }
 
@@ -160,12 +165,18 @@ namespace Jellyfin.Plugin.Ratings
                         _libraryManager.DeleteItem(item, deleteOptions);
 
                         // Remove the deletion record
-                        await _repository.RemoveDeletionAsync(deletion.ItemId).ConfigureAwait(false);
+                        _repository.RemovalLedger.Complete(deletion.Id, deletion.Revision, true);
+                        claimed = false;
 
                         _logger.LogInformation("Successfully deleted item: {Title} ({ItemId})", deletion.ItemTitle, deletion.ItemId);
                     }
                     catch (Exception ex)
                     {
+                        if (claimed)
+                        {
+                            try { _repository.RemovalLedger.Complete(deletion.Id, deletion.Revision, false); }
+                            catch (Exception persistError) { _logger.LogError(persistError, "Could not record failed removal; execution remains blocked"); }
+                        }
                         _logger.LogError(ex, "Error deleting item {ItemId} ({Title})", deletion.ItemId, deletion.ItemTitle);
                     }
                 }

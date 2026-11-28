@@ -31,3 +31,7 @@ Not executed in the assistant environment: .NET SDK unavailable and direct GitHu
 ## CI and migration increment
 
 Workflow 46142118882 at 7cb00c6: six regression scenarios passed, Release build succeeded (0 errors), JavaScript syntax check passed. Migration added subsequently: strict one-time import, retained legacy files, preserved repeated historical requests, orphaned requests block migration instead of being discarded. Migration tests added; results pending. Still not wired into runtime. Existing cancelled schedules do not reveal already erased requests. Legacy overdue schedules without keep requests retain their original deadline; rollout policy must be reviewed before activating the worker.
+
+## Runtime integration increment
+
+CI 46144755796: eight regression scenarios passed, build successful with zero errors. Runtime candidate replaces legacy schedule/keep request repository writes with ledger operations, claims each deletion before side effects, exports the ledger and excludes removal state from online backup import. The legacy KeepRequest route reports a suspension using the historical AutoCancelled field for compatibility. Runtime candidate is not approved for deployment: admin review routes, UI, permissions and duplicate/parent-child removal review remain incomplete. Online backup import deliberately leaves removal state unchanged; offline recovery procedure still required. CI pending for this increment.
