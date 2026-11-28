@@ -100,7 +100,7 @@
                 qualityTab: 'Better Quality', qualityTabTitle: 'Ask for better quality',
                 qualityTabHint: 'Find a title that is already on the server and tell us what is wrong with the current copy.',
                 qualitySearchPlaceholder: 'Search the library...', qualityNoResults: 'Nothing in the library matches that.',
-                qualityAsk: 'Ask for better quality', qualityWhat: 'What is wrong with the current copy?',
+                qualityAsk: 'Ask for better quality', qualityReport: 'Report quality issue', qualityWhat: 'What is wrong with the current copy?',
                 qualityCommentPlaceholder: 'Blurry, wrong audio track, missing subtitles, out of sync...',
                 qualityCommentRequired: 'Please describe the problem.', qualityMine: 'Your requests',
                 qualityNoneYet: 'You have not asked for anything yet.', qualityNone: 'No quality requests',
@@ -3506,9 +3506,9 @@
             // Close profile page on navigation
             this.closeProfilePage();
 
-            if (!this.ratingsEnabled) return;
+            document.querySelectorAll('.ratings-quality-detail-button').forEach(el => el.remove());
             const itemId = this.getItemIdFromUrl();
-            if (itemId) {
+            if (itemId && (this.ratingsEnabled || (this._configCache || {}).EnableQualityRequests !== false)) {
                 this.waitForElementAndInject(itemId);
             }
         },
@@ -5470,6 +5470,35 @@
             });
         },
 
+        /** Direct entry to the existing support queue, scoped to the active movie page. */
+        injectQualityDetailButton: function (itemId) {
+            const self = this;
+            const page = self.getVisibleDetailPage();
+            if (!page || page.querySelector('.ratings-quality-detail-button')) return Promise.resolve();
+            const userId = ApiClient.getCurrentUserId();
+            if (!userId) return Promise.resolve();
+            return self.getConfig().then(function (config) {
+                if (config.EnableQualityRequests === false) return null;
+                return ApiClient.getItem(userId, itemId);
+            }).then(function (item) {
+                if (!item || item.Type !== 'Movie' || !item.Name ||
+                    self.getItemIdFromUrl() !== itemId || ApiClient.getCurrentUserId() !== userId ||
+                    self.getVisibleDetailPage() !== page || page.querySelector('.ratings-quality-detail-button')) return;
+                const anchor = page.querySelector('.mainDetailButtons, .detailButtons') || page.querySelector('.detailRibbon');
+                if (!anchor) return;
+                const button = document.createElement('button');
+                button.type = 'button';
+                button.className = 'emby-button ratings-quality-detail-button';
+                button.style.cssText = 'display:inline-flex;align-items:center;justify-content:center;padding:.6em 1em;margin:.35em;white-space:normal;';
+                button.textContent = self.t('qualityReport');
+                button.addEventListener('click', function () {
+                    if (self.getItemIdFromUrl() === itemId && ApiClient.getCurrentUserId() === userId &&
+                        self.getVisibleDetailPage() === page) self.openQualityDialog(itemId, item.Name);
+                });
+                anchor.appendChild(button);
+            }).catch(function () { /* No entry when the item or configuration cannot be resolved. */ });
+        },
+
         /** Comment dialog shown after picking a title. */
         openQualityDialog: function (itemId, itemName) {
             var self = this;
@@ -5481,7 +5510,7 @@
             overlay.innerHTML =
                 '<div class="support-dialog">' +
                     '<div class="support-dialog-head">' +
-                        '<h3>' + self.escapeHtml(self.t('qualityAsk') || 'Ask for better quality') + '</h3>' +
+                        '<h3>' + self.escapeHtml(self.t('qualityReport')) + '</h3>' +
                         '<button class="support-close" onclick="RatingsPlugin.closeSupportDialog()">&times;</button>' +
                     '</div>' +
                     '<div class="support-dialog-body">' +
@@ -5541,7 +5570,8 @@
                     if (btn) { btn.disabled = false; btn.textContent = self.t('send') || 'Send'; }
                     return;
                 }
-                self.closeSupportDialog();
+                if (btn && btn.isConnected) self.closeSupportDialog();
+                self.showToast(self.t('requestSubmitted'));
                 self.loadMyQualityRequests();
                 var input = document.getElementById('qualitySearchInput');
                 if (input) { input.value = ''; }
@@ -8735,15 +8765,22 @@
             const self = this;
             let attempts = 0;
             const maxAttempts = 100; // Try for ~10 seconds max
+            clearInterval(this._detailInjectionTimer);
 
-            const checkInterval = setInterval(() => {
+            const checkInterval = this._detailInjectionTimer = setInterval(() => {
                 attempts++;
+                if (self.getItemIdFromUrl() !== itemId) {
+                    clearInterval(checkInterval);
+                    return;
+                }
 
                 // Check if the detailRibbon element exists in the VISIBLE page (not cached ones)
                 const detailRibbon = self.queryInVisiblePage('.detailRibbon');
 
                 if (detailRibbon) {
                     clearInterval(checkInterval);
+                    self.injectQualityDetailButton(itemId);
+                    if (!self.ratingsEnabled) return;
                     self.isRateableItem(itemId).then(function (rateable) {
                         // The user may have moved on while the type lookup was in flight.
                         if (!rateable || self.getItemIdFromUrl() !== itemId) return;

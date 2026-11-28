@@ -25,6 +25,8 @@ Betreiberbefund: Eine Funktion für bessere Qualitätsanfragen existiert, ihr Ei
 - [ ] Meldung im vorhandenen Ticketsystem des Plugins sichtbar und administrativ bearbeitbar machen, mit erkennbarem Medienbezug und Unterscheidung von normalen Medienanfragen. Keine parallele Ticketverwaltung aufbauen.
 - [ ] Erfolgs-/Fehlerfeedback, Berechtigungen, Persistenz, deutsche Übersetzung, UI-Stil und Regressionstests prüfen.
 
+Implementierungsincrement: vorhandenes QualityRequest-Modell, freitextbasierter Dialog, serverseitig benutzerbezogene Medienauflösung und Admin-Qualitätsreiter wiederverwendet. Direkter Film-Button, deutsche Beschriftung, Erfolgstoast und fokussierter JS-Regressionstest ergänzt. Kein neues Datenformat. CI und Browserabnahme ausstehend; bestehende asynchrone Persistenz unverändert.
+
 Abnahme: Ein normaler Benutzer öffnet einen Film, findet den Einstieg ohne Suche in anderen Menüs, meldet fehlende Untertitel und erhält eine Bestätigung. Der Administrator findet und bearbeitet die Meldung in der bestehenden Ticketübersicht.
 
 ## PERF-01 — „Neueste Medien“ beschleunigen

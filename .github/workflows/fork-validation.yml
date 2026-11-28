@@ -26,6 +26,8 @@ jobs:
         run: dotnet build Jellyfin.Plugin.Ratings.csproj -c Release -p:RequireMinification=true
       - name: Check JavaScript syntax
         run: node --check Web/ratings.js
+      - name: Quality detail entry regression
+        run: node tests/quality-detail.test.cjs
       - name: Upload validated candidate DLL
         uses: actions/upload-artifact@v4
         with:
