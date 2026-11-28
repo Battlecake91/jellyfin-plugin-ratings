@@ -2,16 +2,17 @@
 
 Stand: 2026-11-28. Basis: Upstream v1.0.400.0 (9870d3f0837827fa7ec206f5889bffd2aced9e2b), Jellyfin 10.11.11. Entwicklungsregeln: ../../AGENTS.md.
 
-VETO-01 ist implementiert und im Backend isoliert validiert; visuelle Abnahme und produktive Freigabe stehen aus. QUALITY-01, PERF-01 und ARCHIVE-01 bleiben offen.
+VETO-01 ist implementiert und in der isolierten Preview funktional und visuell abgenommen; produktive Freigabe steht aus. QUALITY-01, PERF-01 und ARCHIVE-01 bleiben offen.
 
 ## VETO-01 — Persistentes Veto-System
 
-- [ ] Ein einzelnes Veto stoppt die geplante Löschung bis zur expliziten administrativen Entscheidung; keine Abstimmung oder Schwellwertanzeige.
+- [x] Ein einzelnes Veto stoppt die geplante Löschung bis zur expliziten administrativen Entscheidung; keine Abstimmung oder Schwellwertanzeige.
 - [x] Veto-Historie mit Vormerkungs-ID, Medien-ID, Titel, Benutzer-ID und Name, Zeitstempel, ursprünglichem Termin, optionalem Kommentar, Status, Entscheidung, Administrator, Entscheidungszeitpunkt, optionalem Admin-Kommentar und ggf. neuem Termin dauerhaft erhalten.
 - [x] Admin kann aufheben, verschieben oder ausdrücklich mit neuem Termin erneut vormerken; Historie bleibt erhalten.
-- [ ] Gemeinsame konsistente Persistenz, Legacy-Migration und Synchronisation aller konkurrierenden Lösch-/Veto-Übergänge; keine automatische Freigabe durch Fristablauf.
-- [ ] Bestehende Ratings-Oberfläche und API erweitern, eigene Vetos für Benutzer und offene/bearbeitete Vetos für Admins verfügbar machen. Bestehende Routen für Backup-Cockpit möglichst kompatibel halten.
-- [ ] Regressionstests, isolierte Abnahme, Deployment-/Rollback-Dokumentation und vollständige API-Übergabe.
+- [x] Gemeinsame konsistente Persistenz, Legacy-Migration und Synchronisation aller konkurrierenden Lösch-/Veto-Übergänge; keine automatische Freigabe durch Fristablauf.
+- [x] Bestehende Ratings-Oberfläche und API erweitern, eigene Vetos für Benutzer und offene/bearbeitete Vetos für Admins verfügbar machen. Bestehende Routen für Backup-Cockpit möglichst kompatibel halten.
+- [x] Regressionstests, isolierte Abnahme und Deployment-/Rollback-Dokumentation.
+- [ ] Vollständige API-Übergabe an Backup-Cockpit und produktive Freigabe; verbleibende Scope-/Recovery-Grenzen beachten.
 
 ## QUALITY-01 — Qualitätsmeldungen direkt am Medium
 
@@ -47,4 +48,4 @@ Vorgeschlagenes Abnahmeziel (noch abzustimmen): erste nutzbare Medienanzeige inn
 
 ## Status
 
-VETO-01: Backend-Abnahme erfolgreich bei 55aaf5ee7ad6588ad0c758bb6fa06518fe8fac29 (CI 46148635147 und 46148635126). Zehn Domain-Tests, Build, authentifizierte API, Neustart und physische Löschung synthetischer Medien bestanden. UI implementiert, visuelle Abnahme ausstehend. Überlappende reale Serien-/Episodenpfade, alternative Versionen und Wiederherstellung unterbrochener Löschungen noch nicht vollständig abgenommen. Keine produktive Installation oder Freigabe. QUALITY-01 und PERF-01 noch offen.
+VETO-01: Validierter und auf dem NAS in der Preview installierter Commit f25d2b7ac3e24db3875d0a28b8bd82bebe68977d; CI 46170855115 und 46170855123 erfolgreich, elf lokale Domain-Tests bestanden, Build 0 Fehler / 951 Warnungen. Betreiber hat die abschließende Browserprüfung der Datumsvalidierung und Oberfläche am 28.11.2026 bestätigt. Produktive Installation/Freigabe ausstehend. Reale überlappende Serien-/Episodenpfade, alternative Versionen, Links und Wiederherstellung unterbrochener Löschungen bleiben Einschränkungen. QUALITY-01 ist der nächste Entwicklungsauftrag; PERF-01 und ARCHIVE-01 bleiben offen.
