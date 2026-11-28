@@ -39,3 +39,7 @@ CI 46144755796: eight regression scenarios passed, build successful with zero er
 ## Administrative API increment
 
 Runtime CI 46145022923 at 123a523 succeeded. Added identified-user own-history and administrator open/resolved/all history endpoints; explicit review decision by veto ID and revision. KeepRequest accepts optional comment, schedule ID and revision as query parameters (legacy no-body callers remain accepted); scheduled list and submissions apply Jellyfin library visibility. Admin approval of normal deletion requests now returns conflict on vetoed schedules. No API keys without an identified user for new review endpoints. UI, deletion scope interactions, runtime authorization integration tests and recovery remain open. No deployment approval.
+
+## UI increment
+
+The leaving list retains vetoed entries, removes threshold counts, accepts optional comments and submits generation identity. Admin review/history is available in the existing media management list, own history in leaving list. Poster and detail labels show suspended rather than an active countdown. Configuration displays a fixed veto threshold of one. German and English labels provided, other languages fall back to English. Native prompt for user comment and dialog for history/review are provisional UI choices, subject to browser/live review. CI and live validation pending. No deployment.
