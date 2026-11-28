@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import xml.etree.ElementTree as ET
+from uuid import UUID
 
 assert os.environ.get("GITHUB_ACTIONS") == "true"
 root = Path(os.environ["RUNNER_TEMP"]) / "ratings-ci"
@@ -15,11 +16,18 @@ ledgers = list(config.rglob("veto_ledger.json"))
 assert len(ledgers) == 1, ledgers
 ledger = ledgers[0]
 data = json.loads(ledger.read_text())
-wanted = {case["scheduleId"].lower() for case in cases.values()}
-matched = [s for s in data["schedules"] if s["id"].lower() in wanted]
-assert len(matched) == 2
-assert {s["itemTitle"] for s in matched} == set(cases)
-assert {s["state"] for s in matched} == {"Scheduled", "Vetoed"}
+wanted = {UUID(case["scheduleId"]): (name, UUID(case["itemId"])) for name, case in cases.items()}
+assert len(wanted) == 2
+matched = [s for s in data["schedules"] if UUID(s["id"]) in wanted]
+assert len(matched) == 2, {
+    "expected": [str(i) for i in wanted],
+    "actual": [(s["id"], s["itemTitle"], s["state"]) for s in data["schedules"]],
+}
+for s in matched:
+    name, item_id = wanted[UUID(s["id"])]
+    assert UUID(s["itemId"]) == item_id and s["itemTitle"] == name, s
+    assert s["state"] == ("Vetoed" if name == "RatingsProtected" else "Scheduled"), s
+print("Matched both synthetic schedules by normalized UUID, item ID, title and expected state")
 assert all(s["state"] in ("Cancelled", "Deleted") for s in data["schedules"] if s not in matched)
 past = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(minutes=5)).isoformat()
 for s in matched:
