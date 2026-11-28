@@ -13,8 +13,6 @@ jobs:
   acceptance:
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    env:
-      RATINGS_CI_STATE: ${{ runner.temp }}/ratings-ci-state.json
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
@@ -38,10 +36,14 @@ jobs:
             -v "$RUNNER_TEMP/ratings-ci/media:/media:ro" \
             jellyfin/jellyfin:10.11.11
       - name: Run authenticated API acceptance
+        env:
+          RATINGS_CI_STATE: ${{ runner.temp }}/ratings-ci-state.json
         run: python3 tests/integration/jellyfin_veto_acceptance.py
       - name: Restart isolated instance
         run: docker restart ratings-acceptance
       - name: Check restart and administrative decisions
+        env:
+          RATINGS_CI_STATE: ${{ runner.temp }}/ratings-ci-state.json
         run: python3 tests/integration/jellyfin_veto_acceptance.py after-restart
       - name: Verify synthetic file retained
         run: test -s "$RUNNER_TEMP/ratings-ci/media/RatingsSynthetic.mp4"
