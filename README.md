@@ -4,6 +4,13 @@
 
 # Jellyfin Ratings Plugin
 
+> [!IMPORTANT]
+> **Personal fork — not the official Jellyfin Ratings Plugin.**
+>
+> This fork is maintained for personal use, with changes tailored to better integrate the plugin into my private server and backup infrastructure. These modifications are specific to my own setup and are not intended as a general-purpose replacement for the original plugin.
+>
+> If you are interested in using Jellyfin Ratings on your own server, I recommend the [original upstream project by K3ntas](https://github.com/K3ntas/jellyfin-plugin-ratings) instead. All credit for the original plugin goes to its upstream contributors.
+
 **Turn your Jellyfin server into a social film community.**
 
 Ten-star ratings and written reviews, Letterboxd-style user profiles, live chat and DMs,
