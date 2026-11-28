@@ -47,3 +47,7 @@ The leaving list retains vetoed entries, removes threshold counts, accepts optio
 ## Removal scope and durability increment
 
 UI CI 46145482814 succeeded. Added Linux directory fsync after atomic replacement, a migration initialization marker, and a write-uncertain latch for failed directory sync. Both plugin-owned scheduled and duplicate removals now use the ledger lock across overlap check and deletion. Overlaps are conservatively detected by item identity, parent chains and lexical path containment; all other live schedules block overlap, not only vetoes. Missing protected items block classification. This does not cover native Jellyfin deletion, external filesystem changes, symlink/hardlink aliases or all alternate media versions. Those limitations must be reviewed before release. Missing scheduled library item is no longer treated as successful physical removal. New tests cover missing ledger after migration and overlap logic. CI pending. No deployment.
+
+## Rollout gate
+
+Added EnableScheduledRemovalExecution, default false even for existing XML configurations lacking the field. Scheduling, veto and review remain usable with the worker disabled. The setting does not disable explicitly requested duplicate removal; do not use that feature during initial acceptance. Admin/RemovalSchedules exposes all schedule states, including failed and executing, and the execution flag. CI uploads the exact candidate DLL named by commit SHA, not a release. Offline recovery/rollback and isolated acceptance procedure added. No native service changes made.

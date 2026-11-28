@@ -42,6 +42,7 @@ namespace Jellyfin.Plugin.Ratings.Configuration
 
             // Media management settings
             EnableMediaManagement = true;
+            EnableScheduledRemovalExecution = false;
             EnableQualityRequests = true;
             EnableBugReports = true;
             BugReportMaxAttachments = 3;
@@ -310,6 +311,9 @@ namespace Jellyfin.Plugin.Ratings.Configuration
         /// Gets or sets a value indicating whether the Media Management feature is enabled for admins.
         /// </summary>
         public bool EnableMediaManagement { get; set; }
+
+        /// <summary>Explicit operator opt-in to physical execution of scheduled removals after migration.</summary>
+        public bool EnableScheduledRemovalExecution { get; set; }
 
         /// <summary>
         /// Gets or sets a value indicating whether users can ask for a better copy of something

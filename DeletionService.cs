@@ -116,7 +116,7 @@ namespace Jellyfin.Plugin.Ratings
 
                 // Check if media management is enabled
                 var config = Plugin.Instance?.Configuration;
-                if (config?.EnableMediaManagement != true)
+                if (config?.EnableMediaManagement != true || config.EnableScheduledRemovalExecution != true)
                 {
                     return;
                 }
@@ -132,6 +132,8 @@ namespace Jellyfin.Plugin.Ratings
 
                 foreach (var deletion in pendingDeletions)
                 {
+                    if (Plugin.Instance?.Configuration.EnableScheduledRemovalExecution != true)
+                        return;
                     try
                     {
                         var item = _libraryManager.GetItemById(deletion.ItemId);

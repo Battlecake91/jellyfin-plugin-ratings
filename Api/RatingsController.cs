@@ -4314,6 +4314,22 @@ namespace Jellyfin.Plugin.Ratings.Api
             }
         }
 
+        /// <summary>Returns all removal states to an identified administrator for rollout and recovery review.</summary>
+        [HttpGet("Admin/RemovalSchedules")]
+        [Authorize]
+        public async Task<ActionResult> GetRemovalSchedules()
+        {
+            var userId = await GetAuthenticatedUserIdAsync().ConfigureAwait(false);
+            var user = userId == Guid.Empty ? null : _userManager.GetUserById(userId);
+            if (user == null) return Unauthorized("Administrator user required");
+            if (!user.HasPermission(PermissionKind.IsAdministrator)) return Forbid();
+            return Ok(new
+            {
+                ExecutionEnabled = Plugin.Instance?.Configuration.EnableScheduledRemovalExecution == true,
+                Schedules = _repository.RemovalLedger.Schedules().OrderBy(s => s.DeleteAt)
+            });
+        }
+
         /// <summary>Returns the authenticated user's veto history, including resolved records.</summary>
         [HttpGet("Vetoes/Mine")]
         [Authorize]
