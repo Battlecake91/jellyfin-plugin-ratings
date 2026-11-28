@@ -45,3 +45,19 @@ const noticeMethod = vm.runInNewContext('({' + source.slice(noticeStart, noticeE
   user = previousUser;
   console.log('PASS quality notifications');
 }
+
+// Visible pages must update even without keyboard focus; hidden and signed-out pages must not.
+{
+  const start = source.indexOf('        isPollingActive: function');
+  const end = source.indexOf('        startForegroundPoll: function', start);
+  assert(start >= 0 && end > start);
+  const doc = { hidden: false, hasFocus: () => false };
+  const client = { getCurrentUserId: () => 'admin' };
+  const win = { ApiClient: client };
+  const active = vm.runInNewContext('({' + source.slice(start, end) + '})', { document: doc, window: win, ApiClient: client }).isPollingActive;
+  assert.equal(active(), true);
+  doc.hidden = true; assert.equal(active(), false);
+  doc.hidden = false; client.getCurrentUserId = () => null; assert.equal(active(), false);
+  win.ApiClient = null; assert.equal(active(), false);
+  console.log('PASS polling visibility gate');
+}

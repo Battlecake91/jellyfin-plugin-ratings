@@ -16486,7 +16486,8 @@
          * Initialize deletion badges system
          */
         isPollingActive: function () {
-            return !document.hidden && document.hasFocus() && !!(window.ApiClient && ApiClient.getCurrentUserId());
+            // A visible tab remains active even when DevTools or another window has focus.
+            return !document.hidden && !!(window.ApiClient && ApiClient.getCurrentUserId());
         },
 
         startForegroundPoll: function (key, interval, task) {
