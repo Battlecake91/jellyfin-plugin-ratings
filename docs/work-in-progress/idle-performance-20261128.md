@@ -23,3 +23,6 @@ Zero chat background requests with chat disabled, no unnecessary periodic reques
 
 ## Polling implementation
 Foreground scheduler for notification, request, latest badge, deletion badge and chat jobs. Chat navigation and background entry points gated; timer handles managed; popup notification interval 30s, requests 60s. User-change cleanup. Production samples included two clients (18 notifications each) and playback; duplicate notification frequency not proven. Build/browser verification pending. Native latest media query still present until next commit.
+
+## Recent media implementation
+Separate persistent 14-day acquisition feed records actual ItemAdded events after existing baseline, independent of popup configuration. No historical backfill yet. Browser uses feed only, with 60s memory cache scoped to server/user/token and single-flight fetch. Server resolves only recorded IDs in permission-scoped chunks, groups episodes, excludes removed items and configured paths. Existing LatestMedia and deletion endpoints unchanged. Build and acceptance pending. No production changes.

@@ -2552,6 +2552,43 @@ namespace Jellyfin.Plugin.Ratings.Api
         /// <param name="limit">Maximum items to return.</param>
         /// <param name="days">How far back to look.</param>
         /// <returns>Recently announced media.</returns>
+        [HttpGet("RecentMediaFeed")]
+        [Authorize]
+        public async Task<ActionResult<object>> GetRecentMediaFeed([FromQuery] int days = 14)
+        {
+            var userId = await GetAuthenticatedUserIdAsync().ConfigureAwait(false);
+            var user = userId == Guid.Empty ? null : _userManager.GetUserById(userId);
+            if (user == null) return Unauthorized();
+            var entries = _repository.RecentMedia.Snapshot(DateTime.UtcNow, days);
+            var ids = entries.SelectMany(e => new[] { e.ItemId, e.SeriesId })
+                .Where(id => id != Guid.Empty).Distinct().ToArray();
+            var map = new Dictionary<Guid, MediaBrowser.Controller.Entities.BaseItem>();
+            foreach (var chunk in ids.Chunk(200))
+            {
+                foreach (var item in _libraryManager.GetItemList(
+                    new MediaBrowser.Controller.Entities.InternalItemsQuery(user) { ItemIds = chunk }))
+                    map[item.Id] = item;
+            }
+            var filters = Plugin.Instance?.Configuration.NotificationExcludedPaths;
+            var visible = entries.Where(e => map.ContainsKey(e.ItemId) &&
+                (e.SeriesId == Guid.Empty || map.ContainsKey(e.SeriesId)) &&
+                !NotificationService.IsItemExcluded(map[e.ItemId], filters, _libraryManager));
+            var results = visible.GroupBy(e => e.SeriesId == Guid.Empty ? e.ItemId : e.SeriesId)
+                .Where(g => !NotificationService.IsItemExcluded(map[g.Key], filters, _libraryManager))
+                .Select(g => new
+                {
+                    itemId = g.Key,
+                    name = map[g.Key].Name,
+                    type = map[g.Key].GetType().Name,
+                    year = map[g.Key].ProductionYear,
+                    genres = map[g.Key].Genres,
+                    addedAt = g.Max(e => e.AddedAt),
+                    isNewMedia = g.Any(e => e.Type != "Episode"),
+                    newEpisodeCount = g.Count(e => e.Type == "Episode")
+                }).OrderByDescending(e => e.addedAt).ToArray();
+            return Ok(new { items = results });
+        }
+
         [HttpGet("LatestMedia")]
         [Authorize]
         public async Task<ActionResult<object>> GetLatestAnnouncedMedia([FromQuery] int limit = 30, [FromQuery] int days = 30)

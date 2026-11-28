@@ -13559,21 +13559,12 @@
             // Fetch both: latest items and scheduled deletions. A recursive DateCreated sort is
             // measurably faster here than /Items/Latest (which does extra per-view/grouping work),
             // so we use it directly. This runs on a timer in the background; see the interval below.
-            return Promise.all([
-                fetch(`${baseUrl}/Users/${userId}/Items?SortBy=DateCreated&SortOrder=Descending&IncludeItemTypes=Movie,Series,Episode&Recursive=true&Limit=50&Fields=DateCreated,SeriesId,Path,SeriesName`, {
-                    method: 'GET',
-                    credentials: 'include',
-                    headers: { 'Authorization': authHeader }
-                }).then(r => r.json()).catch(() => ({ Items: [] })),
-                fetch(`${baseUrl}/Ratings/ScheduledDeletions`, {
-                    method: 'GET',
-                    credentials: 'include',
-                    headers: { 'Authorization': authHeader }
-                }).then(r => r.json()).catch(() => [])
-            ])
-            .then(([mediaData, deletions]) => {
+            return Promise.all([self.getRecentMedia(), self.loadScheduledDeletions()])
+            .then(([mediaData]) => {
+                if (ApiClient.getCurrentUserId() !== userId) return;
+                const deletions = Object.values(self.scheduledDeletionsCache || {});
                 // Count new media items
-                const items = mediaData.Items || [];
+                const items = (mediaData.items || []).map(a => ({ Id: a.itemId, Type: a.type, DateCreated: a.addedAt }));
                 const seenSeries = new Set();
                 let newMediaCount = 0;
 
@@ -13631,6 +13622,31 @@
         /**
          * Load latest media items into dropdown
          */
+        getRecentMedia: function () {
+            const userId = ApiClient.getCurrentUserId();
+            const token = ApiClient.accessToken();
+            const base = ApiClient.serverAddress();
+            const key = base + '|' + userId + '|' + token;
+            const cache = this._latestMediaCache;
+            if (cache && cache.key === key && Date.now() - cache.time < 60000) return Promise.resolve(cache.data);
+            if (this._latestMediaFlight?.key === key) return this._latestMediaFlight.promise;
+            const flight = { key };
+            flight.promise = fetch(base + '/Ratings/RecentMediaFeed?days=14', {
+                credentials: 'include', headers: this.getChatAuthHeaders(), cache: 'no-store'
+            }).then(r => {
+                if (!r.ok) throw new Error('HTTP ' + r.status);
+                return r.json();
+            }).then(data => {
+                if (ApiClient.getCurrentUserId() !== userId || ApiClient.accessToken() !== token) throw new Error('User changed');
+                this._latestMediaCache = { key, time: Date.now(), data };
+                return data;
+            }).finally(() => {
+                if (this._latestMediaFlight === flight) this._latestMediaFlight = null;
+            });
+            this._latestMediaFlight = flight;
+            return flight.promise;
+        },
+
         loadLatestMedia: function (dropdown, activeTab = 'latest') {
             const self = this;
 
@@ -13681,36 +13697,10 @@
             const authHeader = ApiClient._serverInfo?.AccessToken ?
                 `MediaBrowser Client="Jellyfin Web", Device="Browser", DeviceId="${ApiClient._deviceId}", Version="${ApiClient._appVersion}", Token="${ApiClient._serverInfo.AccessToken}"` : '';
 
-            // A recursive DateCreated sort is measurably faster on large libraries than Jellyfin's
-            // /Items/Latest endpoint (which does extra per-view enumeration and grouping), so we
-            // query directly. 1) new movies/series 2) latest episodes (to detect series with new content).
-            Promise.all([
-                // New movies and series
-                fetch(`${baseUrl}/Users/${userId}/Items?SortBy=DateCreated&SortOrder=Descending&IncludeItemTypes=Movie,Series&Recursive=true&Limit=30&Fields=PrimaryImageAspectRatio,Genres,ProductionYear,DateCreated,Path`, {
-                    method: 'GET',
-                    credentials: 'include',
-                    headers: { 'Authorization': authHeader }
-                }).then(r => r.json()),
-                // Latest episodes (to find existing series that just got new episodes)
-                fetch(`${baseUrl}/Users/${userId}/Items?SortBy=DateCreated&SortOrder=Descending&IncludeItemTypes=Episode&Recursive=true&Limit=100&Fields=SeriesId,SeriesName,DateCreated,Path`, {
-                    method: 'GET',
-                    credentials: 'include',
-                    headers: { 'Authorization': authHeader }
-                }).then(r => r.json()),
-
-                // What the plugin ITSELF announced as new. The two queries above sort by
-                // DateCreated, which Jellyfin takes from the file rather than from when the item
-                // reached the library - so media copied in with its original timestamps sorts to
-                // wherever that old date falls, often past the end of the list. That is why an
-                // item could be announced as new and still never appear here. This list is
-                // stamped with the time the plugin saw each item, so the two cannot disagree.
-                fetch(`${baseUrl}/Ratings/LatestMedia?limit=30`, {
-                    method: 'GET',
-                    credentials: 'include',
-                    headers: { 'Authorization': authHeader }
-                }).then(r => r.ok ? r.json() : { items: [] }).catch(() => ({ items: [] }))
-            ])
-            .then(([mediaData, episodeData, announcedData]) => {
+            const request = Symbol('latest');
+            dropdown._ratingsLatestRequest = request;
+            self.getRecentMedia().then(announcedData => {
+                if (dropdown._ratingsLatestRequest !== request || ApiClient.getCurrentUserId() !== userId) return;
                 // Helper function to format time ago
                 const formatTimeAgo = (dateString) => {
                     if (!dateString) return '';
@@ -13737,115 +13727,12 @@
                         .trim();
                 };
 
-                // Track series IDs from new media (these are completely new series)
-                const newSeriesIds = new Set();
-                const mediaItems = (mediaData.Items || []).filter(item => !self.isNotificationExcluded(item));
-                mediaItems.forEach(item => {
-                    if (item.Type === 'Series') {
-                        newSeriesIds.add(item.Id);
-                    }
-                });
-
-                // Find series with new episodes (that aren't completely new series)
-                const seriesWithNewEpisodes = new Map(); // seriesId -> { count, latestDate, seriesName }
-                const episodes = (episodeData.Items || []).filter(ep => !self.isNotificationExcluded(ep));
-                episodes.forEach(ep => {
-                    if (ep.SeriesId && !newSeriesIds.has(ep.SeriesId)) {
-                        if (!seriesWithNewEpisodes.has(ep.SeriesId)) {
-                            seriesWithNewEpisodes.set(ep.SeriesId, {
-                                count: 1,
-                                latestDate: ep.DateCreated,
-                                seriesName: ep.SeriesName,
-                                seriesId: ep.SeriesId
-                            });
-                        } else {
-                            const existing = seriesWithNewEpisodes.get(ep.SeriesId);
-                            existing.count++;
-                            if (new Date(ep.DateCreated) > new Date(existing.latestDate)) {
-                                existing.latestDate = ep.DateCreated;
-                            }
-                        }
-                    }
-                });
-
-                // Fetch details for all series-with-new-episodes in ONE batched request via the
-                // Ids filter (replaces the previous N+1 fan-out of one request per series).
-                const seriesIds = Array.from(seriesWithNewEpisodes.keys()).slice(0, 20);
-                const seriesDetailsPromise = seriesIds.length === 0
-                    ? Promise.resolve([])
-                    : fetch(`${baseUrl}/Users/${userId}/Items?Ids=${seriesIds.join(',')}&Fields=PrimaryImageAspectRatio,Genres,ProductionYear,Path`, {
-                        method: 'GET',
-                        credentials: 'include',
-                        headers: { 'Authorization': authHeader }
-                    }).then(r => r.ok ? r.json() : { Items: [] })
-                      .then(data => (data.Items || []).filter(s => !self.isNotificationExcluded(s)))
-                      .catch(() => []);
-
-                return seriesDetailsPromise.then(seriesDetails => {
-                    // Build combined list
-                    const combinedItems = [];
-
-                    // Add new movies/series
-                    mediaItems.forEach(item => {
-                        combinedItems.push({
-                            ...item,
-                            isNewMedia: true,
-                            newEpisodeCount: 0,
-                            sortDate: new Date(item.DateCreated)
-                        });
-                    });
-
-                    // Add series with new episodes
-                    seriesDetails.forEach(series => {
-                        if (series && seriesWithNewEpisodes.has(series.Id)) {
-                            const epInfo = seriesWithNewEpisodes.get(series.Id);
-                            combinedItems.push({
-                                ...series,
-                                isNewMedia: false,
-                                newEpisodeCount: epInfo.count,
-                                sortDate: new Date(epInfo.latestDate),
-                                DateCreated: epInfo.latestDate
-                            });
-                        }
-                    });
-
-                    // Anything the plugin announced must appear here, and must be dated by when
-                    // the plugin saw it rather than by the file's own timestamp.
-                    const announced = ((announcedData && announcedData.items) || []).filter(a => !self.isNotificationExcluded(a));
-                    const byId = new Map(combinedItems.map(i => [i.Id, i]));
-
-                    announced.forEach(a => {
-                        if (!a || !a.itemId) return;
-
-                        const addedAt = new Date(a.addedAt);
-                        if (isNaN(addedAt.getTime())) return;
-
-                        const existing = byId.get(a.itemId);
-                        if (existing) {
-                            // Already listed, but possibly sorted by a misleading file date.
-                            if (addedAt > existing.sortDate) {
-                                existing.sortDate = addedAt;
-                                existing.DateCreated = a.addedAt;
-                            }
-                            return;
-                        }
-
-                        // Missing entirely - this is the reported bug.
-                        const entry = {
-                            Id: a.itemId,
-                            Name: a.name || a.seriesName || '',
-                            Type: a.type || 'Movie',
-                            ProductionYear: a.year,
-                            DateCreated: a.addedAt,
-                            isNewMedia: true,
-                            newEpisodeCount: 0,
-                            sortDate: addedAt
-                        };
-
-                        combinedItems.push(entry);
-                        byId.set(a.itemId, entry);
-                    });
-
+                const combinedItems = (announcedData.items || []).map(a => ({
+                    Id: a.itemId, Name: a.name, Type: a.type, ProductionYear: a.year,
+                    Genres: a.genres || [], DateCreated: a.addedAt,
+                    isNewMedia: a.isNewMedia, newEpisodeCount: a.newEpisodeCount,
+                    sortDate: new Date(a.addedAt)
+                })).filter(a => a.Id && !isNaN(a.sortDate.getTime()));
                     // Sort by date descending
                     combinedItems.sort((a, b) => b.sortDate - a.sortDate);
 
@@ -13855,7 +13742,7 @@
                         if (seen.has(item.Id)) return false;
                         seen.add(item.Id);
                         return true;
-                    }).slice(0, 30);
+                    });
 
                     if (uniqueItems.length === 0) {
                         dropdown.innerHTML = buildTabsHeader('latest') + `<div class="latest-empty">${self.t('latestMediaEmpty')}</div>`;
@@ -13942,9 +13829,9 @@
 
                     // Re-attach tab handlers after innerHTML update
                     attachTabHandlers();
-                });
             })
             .catch(err => {
+                if (dropdown._ratingsLatestRequest !== request) return;
                 console.error('Failed to load latest media:', err);
                 dropdown.innerHTML = buildTabsHeader('latest') + `<div class="latest-empty">${self.t('latestMediaError')}</div>`;
                 attachTabHandlers();
@@ -13955,6 +13842,7 @@
          * Load leaving soon (scheduled deletions) into dropdown
          */
         loadLeavingSoon: function (dropdown) {
+            dropdown._ratingsLatestRequest = null;
             const self = this;
 
             // Build tabs header

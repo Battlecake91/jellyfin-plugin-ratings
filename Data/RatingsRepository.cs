@@ -66,6 +66,7 @@ namespace Jellyfin.Plugin.Ratings.Data
         private Dictionary<Guid, BugReport> _bugReports;
         private List<NewMediaNotification> _notifications;
         private readonly VetoLedger _vetoLedger;
+        public RecentMediaCatalog RecentMedia { get; }
         private Dictionary<Guid, DeletionRequest> _deletionRequests;
         private Dictionary<Guid, UserBan> _userBans;
         private List<ChatMessage> _chatMessages;
@@ -138,6 +139,7 @@ namespace Jellyfin.Plugin.Ratings.Data
             }
 
             _vetoLedger = VetoLedger.OpenOrMigrate(_dataPath);
+            RecentMedia = new RecentMediaCatalog(Path.Combine(_dataPath, "recent_media.json"));
 
             // Load all persisted data in parallel to cut startup/first-use latency.
             // Each loader reads its own file into its own collection, so they are independent.

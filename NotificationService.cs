@@ -627,7 +627,19 @@ namespace Jellyfin.Plugin.Ratings
         {
             try
             {
-                HandleItem(e.Item);
+                var item = e.Item;
+                if (_baselineReady && item is (Movie or Series or Episode))
+                {
+                    var key = GetContentKey(item);
+                    if (!_repository.HasSeenMedia(key) &&
+                        !IsItemExcluded(item, Plugin.Instance?.Configuration.NotificationExcludedPaths, _libraryManager))
+                    {
+                        _repository.RecentMedia.Record(new RecentMediaCatalog.Entry(
+                            key, item.Id, item is Episode ep ? ep.SeriesId : Guid.Empty,
+                            item.GetType().Name, DateTime.UtcNow));
+                    }
+                }
+                HandleItem(item);
             }
             catch (Exception ex)
             {
