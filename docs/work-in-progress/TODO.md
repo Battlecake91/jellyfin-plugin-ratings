@@ -40,6 +40,19 @@ Betreiberbefund: Neue Medien werden gemeldet, aber beim Öffnen der Übersicht d
 
 Vorgeschlagenes Abnahmeziel (noch abzustimmen): erste nutzbare Medienanzeige innerhalb von 1–2 Sekunden im üblichen Betrieb; tatsächliche Messbedingungen und Restlatenz dokumentieren.
 
+## PERF-02 — Idle-Last und Chat-Hintergrundaktivitäten
+
+Betreiberbefund aus systemweiter NAS-Lastanalyse (Upstream Ratings 1.0.400.0, Jellyfin 10.11.11): 15–20 % eines logischen Kerns bei geöffneter Weboberfläche ohne Wiedergabe, wiederkehrend rund 100 % für 9–10 s; .NET-Threadpool, SQLite sqlite3_step 17,14 %, sqlite3_prepare_v2 11,96 %, sqlite3_column_type 3,81 %. Browser geschlossen: 0,08 % CPU. 77 Ratings-Aufrufe in 85 s, davon 44 Chat; TOWER 192.168.0.5. Kein direkter /Ratings/-Verweis im untersuchten Backup-Control-Code; Archiver /media-archive/api/ratings/deletions beobachtet. Kausalität einzelner Endpunkte noch offen.
+
+- [ ] Baseline mit reproduzierbaren Zeitfenstern, sichtbarem/fokussiertem, unsichtbarem, unfokussiertem und geschlossenem Browser erfassen; Endpunktanzahl, Latenz, CPU-Zeit und Spitzen korrelieren.
+- [ ] Chat bei deaktivierter Konfiguration vollständig ohne Chat-Timer, Heartbeats, DM-Abfragen und Navigations-BanStatus-Abfragen; Server-Hintergrundaktivitäten prüfen. Bestehende Chatdaten nicht löschen. Playback-Ban- und Social-Verhalten separat prüfen.
+- [ ] Polling-Lebenszyklus zentralisieren bzw. idempotent machen; keine überlappenden Abfragen, unnötige Hintergrundabfragen oder Timer-Lecks bei Navigation/Benutzerwechsel. Nach Rückkehr bedarfsgerecht aktualisieren.
+- [ ] Items/BatchStats, Notifications, Requests, DeletionRequests, ScheduledDeletions separat profilieren; SQL-/Library-Aufrufe und Abfrageanzahl messen. Keine ungeprüften SQL-Indexänderungen an Jellyfin.
+- [ ] Bedarfsgerechte Aktualisierung, sichere benutzerspezifische Caches, gezielte Invalidierung. Keine veralteten Freigabe-/Löschentscheidungen, keine Änderung externer API-Verträge.
+- [ ] Vorher-Nachher unter identischem Bestand; CI, Veto-/Löschregression, Backup-Cockpit-/Archiver-Kompatibilität und Browser-Abnahme.
+
+Statische Erstbefunde: DM-Intervall 5 s ohne Sichtbarkeitsprüfung und ohne speicherbaren Handle; Heartbeat 30 s ohne Handle; Public-Unread 10 s; Navigation ruft BanStatus auch außerhalb der Chat-Initialisierung auf. Notifications 10 s mit nicht idempotenter Registrierung und nicht entfernten Visibility-Listenern. Request-Badge 30 s und ScheduledDeletions 300 s ohne Sichtbarkeitsprüfung. BatchStats ruft GetItemById pro ID auf (maximal 100), Ratings-Aggregation selbst erfolgt unter einem Lock aus speicherinternen Indizes. Diese Befunde sind keine Zuordnung der gemessenen CPU-Spitzen.
+
 ## ARCHIVE-01 — Spätere Archivierungsfreigabe (zurückgestellt)
 
 - [ ] Architektur-Erweiterungspunkt für externe verbindliche Freigabe vor produktiver Entfernung ausdrücklich archivierter Medien erhalten.
