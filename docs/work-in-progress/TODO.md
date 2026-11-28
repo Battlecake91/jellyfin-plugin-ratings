@@ -2,7 +2,7 @@
 
 Stand: 2026-11-28. Basis: Upstream v1.0.400.0 (9870d3f0837827fa7ec206f5889bffd2aced9e2b), Jellyfin 10.11.11. Entwicklungsregeln: ../../AGENTS.md.
 
-VETO-01 ist implementiert und in der isolierten Preview funktional und visuell abgenommen; produktive Freigabe steht aus. QUALITY-01, PERF-01 und ARCHIVE-01 bleiben offen.
+VETO-01 ist implementiert und in der isolierten Preview funktional und visuell abgenommen; produktive Freigabe steht aus. QUALITY-01 ist in der isolierten Preview funktional abgenommen; produktive Freigabe steht aus. PERF-01, PERF-02 und ARCHIVE-01 bleiben offen.
 
 ## VETO-01 — Persistentes Veto-System
 
@@ -18,14 +18,15 @@ VETO-01 ist implementiert und in der isolierten Preview funktional und visuell a
 
 Betreiberbefund: Eine Funktion für bessere Qualitätsanfragen existiert, ihr Einstieg ist jedoch nicht auffindbar. Die bekannte Ticketübersicht befindet sich unter „Neue Medien anfordern“. Die bestehende Implementierung und tatsächlichen Einstiegspunkte sind noch zu untersuchen.
 
-- [ ] Bestehendes QualityRequest-Datenmodell, API, Konfiguration, Berechtigungen und Benutzer-/Admin-Oberfläche im exakten Versionsstand prüfen; vorhandene Funktionen wiederverwenden.
-- [ ] Auf der Film-Detailseite einen gut sichtbaren Einstieg „Qualitätsmeldung“ anbieten, entweder direkt als Button oder im Drei-Punkte-Kontextmenü. Direkter Button bevorzugt, sofern sauber in Jellyfin integrierbar; endgültige Platzierung bei UI-Abnahme abstimmen.
-- [ ] Eingabedialog für eine frei formulierte Beschreibung des Problems (z. B. „Untertitel fehlen“, schlechte Bildqualität, falsche Tonspur). Nicht auf Auflösungs-Upgrades beschränken.
-- [ ] Medienbezug automatisch aus der geöffneten Detailseite übernehmen; Benutzeridentität aus Jellyfin-Authentifizierung ableiten.
-- [ ] Meldung im vorhandenen Ticketsystem des Plugins sichtbar und administrativ bearbeitbar machen, mit erkennbarem Medienbezug und Unterscheidung von normalen Medienanfragen. Keine parallele Ticketverwaltung aufbauen.
-- [ ] Erfolgs-/Fehlerfeedback, Berechtigungen, Persistenz, deutsche Übersetzung, UI-Stil und Regressionstests prüfen.
+- [x] Bestehendes QualityRequest-Datenmodell, API, Konfiguration, Berechtigungen und Benutzer-/Admin-Oberfläche im exakten Versionsstand prüfen; vorhandene Funktionen wiederverwenden.
+- [x] Auf der Film-Detailseite einen gut sichtbaren Einstieg „Qualitätsmeldung“ anbieten, entweder direkt als Button oder im Drei-Punkte-Kontextmenü. Direkter Button bevorzugt, sofern sauber in Jellyfin integrierbar; endgültige Platzierung bei UI-Abnahme abstimmen.
+- [x] Eingabedialog für eine frei formulierte Beschreibung des Problems (z. B. „Untertitel fehlen“, schlechte Bildqualität, falsche Tonspur). Nicht auf Auflösungs-Upgrades beschränken.
+- [x] Medienbezug automatisch aus der geöffneten Detailseite übernehmen; Benutzeridentität aus Jellyfin-Authentifizierung ableiten.
+- [x] Meldung im vorhandenen Ticketsystem des Plugins sichtbar und administrativ bearbeitbar machen, mit erkennbarem Medienbezug und Unterscheidung von normalen Medienanfragen. Keine parallele Ticketverwaltung aufbauen.
+- [x] Erfolgsfeedback, UI-Stil, vorhandene serverseitige Benutzerzuordnung und Regressionstests prüfen.
+- [ ] Separate Live-Negativtests zu Berechtigungen, Fehlerfeedback, Neustartpersistenz und Schreibfehlern; bestehende asynchrone Ticketpersistenz unverändert.
 
-Implementierungsincrement: vorhandenes QualityRequest-Modell, freitextbasierter Dialog, serverseitig benutzerbezogene Medienauflösung und Admin-Qualitätsreiter wiederverwendet. Direkter Film-Button, deutsche Beschriftung, Erfolgstoast und fokussierter JS-Regressionstest ergänzt. Kein neues Datenformat. CI und Browserabnahme ausstehend; bestehende asynchrone Persistenz unverändert.
+Implementierungsincrement: vorhandenes QualityRequest-Modell, freitextbasierter Dialog, serverseitig benutzerbezogene Medienauflösung und Admin-Qualitätsreiter wiederverwendet. Direkter Film-Button, deutsche Beschriftung, Erfolgstoast und fokussierter JS-Regressionstest ergänzt. Kein neues Datenformat. CI und funktionale Browserabnahme erfolgreich; bestehende asynchrone Persistenz unverändert.
 
 Abnahme: Ein normaler Benutzer öffnet einen Film, findet den Einstieg ohne Suche in anderen Menüs, meldet fehlende Untertitel und erhält eine Bestätigung. Der Administrator findet und bearbeitet die Meldung in der bestehenden Ticketübersicht.
 
@@ -63,8 +64,12 @@ Statische Erstbefunde: DM-Intervall 5 s ohne Sichtbarkeitsprüfung und ohne spei
 
 ## Status
 
-VETO-01: Validierter und auf dem NAS in der Preview installierter Commit f25d2b7ac3e24db3875d0a28b8bd82bebe68977d; CI 46170855115 und 46170855123 erfolgreich, elf lokale Domain-Tests bestanden, Build 0 Fehler / 951 Warnungen. Betreiber hat die abschließende Browserprüfung der Datumsvalidierung und Oberfläche am 28.11.2026 bestätigt. Produktive Installation/Freigabe ausstehend. Reale überlappende Serien-/Episodenpfade, alternative Versionen, Links und Wiederherstellung unterbrochener Löschungen bleiben Einschränkungen. QUALITY-01 ist der nächste Entwicklungsauftrag; PERF-01 und ARCHIVE-01 bleiben offen.
+VETO-01: Validierter und auf dem NAS in der Preview installierter Commit f25d2b7ac3e24db3875d0a28b8bd82bebe68977d; CI 46170855115 und 46170855123 erfolgreich, elf lokale Domain-Tests bestanden, Build 0 Fehler / 951 Warnungen. Betreiber hat die abschließende Browserprüfung der Datumsvalidierung und Oberfläche am 28.11.2026 bestätigt. Produktive Installation/Freigabe ausstehend. Reale überlappende Serien-/Episodenpfade, alternative Versionen, Links und Wiederherstellung unterbrochener Löschungen bleiben Einschränkungen. QUALITY-01 ist inzwischen funktional abgenommen; PERF-01, PERF-02 und ARCHIVE-01 bleiben offen.
 
 ### QUALITY-01 Preview feedback (2026-11-28)
 
 At 3f70e06 CI runs 46187949499 and 46187949481 succeeded; operator local build succeeded (966 warnings, zero errors), all 11 veto tests and quality detail JS test passed. Preview browser screenshots confirm direct entry and actual admin ticket with correct media, author, comment and open status. Operator reports missing admin notification and unreadable white-on-white button. Follow-up uses existing foreground request poll and popup mechanism for open/reviewing quality tickets, includes them in the existing global badge, routes notification clicks to quality detail, and makes the detail button transparent with inherited foreground color. First poll seeds existing pending IDs like ordinary requests; existing reports are counted without replaying old popups. No extra timer or server data format change. CI and browser confirmation pending; production unchanged.
+
+### QUALITY-01 functional acceptance (2026-11-29)
+
+Operator confirmed remaining browser checklist on installed 6c5164a: new quality report, admin popup, click-through to correct ticket, solved status decrement, no repeated popup for the same open report. Previous button and global badge acceptance recorded in idle-performance-20261128.md. CI 46191347471 / 46191347478 successful; local build zero errors / 966 warnings and 11 veto plus 3 JS test groups passed. Functional preview acceptance complete. Separate authorization-negative, persistence/restart and write-failure testing for quality tickets not explicitly evidenced; production-scale performance and production approval remain open. No production changes.
