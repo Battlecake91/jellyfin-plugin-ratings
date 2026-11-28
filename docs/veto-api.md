@@ -13,6 +13,6 @@ Example body:
 {"decision":"Postpone","revision":1,"newDeleteAt":"2027-02-01T18:00:00Z","comment":"Keep until next review"}
 ```
 
-Decision values: Cancel (no new date), Postpone or Reschedule (future date required). Resolving renews the revision or cancels the schedule, preserving every veto. Open vetoes never expire automatically. HTTP 400 invalid input, 401 missing identity, 403 non-admin review, 404 unknown/inaccessible item or veto, 409 stale generation or incompatible state, 500 persistence/internal error. Existing scheduling and cancellation routes cannot silently override an open veto. Legacy cancellation must use explicit review when vetoed.
+Decision values: Cancel (no new date), Postpone (strictly later than both the current time and the original deletion date), or Reschedule (any strictly future date, including earlier than the original date). Invalid dates return HTTP 400 without modifying the open review. Resolving renews the revision or cancels the schedule, preserving every veto. Open vetoes never expire automatically. HTTP 400 invalid input, 401 missing identity, 403 non-admin review, 404 unknown/inaccessible item or veto, 409 stale generation or incompatible state, 500 persistence/internal error. Existing scheduling and cancellation routes cannot silently override an open veto. Legacy cancellation must use explicit review when vetoed.
 
-Not yet a deployment-ready contract: API integration tests, UI, removal scope and recovery are pending.
+API and physical deletion acceptance passed in isolated Jellyfin 10.11.11 at 2ab67eb. The revised date semantics require a new CI run. Production approval, complete removal-scope coverage and recovery remain outstanding.

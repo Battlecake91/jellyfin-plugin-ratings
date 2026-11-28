@@ -12270,3 +12270,6 @@ body:has(.videoPlayerContainer) #ratingsMenuToggle {
     .ratings-veto-section { padding: 10px; }
     .ratings-veto-footer { padding: 8px; }
 }
+
+.ratings-veto-error { color: #ffb0a8; background: rgba(190,50,40,.15); border: 1px solid #a94a40; border-radius: 6px; padding: 9px 12px; font-size: .9em; }
+.ratings-veto-error[hidden] { display: none !important; }

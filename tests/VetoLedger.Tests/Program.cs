@@ -65,6 +65,18 @@ try
         Check(fresh.Id != s.Id, "cancelled generation reused");
     });
 
+    Run("decision-date-semantics", path =>
+    {
+        var ledger = new VetoLedger(path);
+        var s = Schedule(ledger);
+        ledger.Submit(s.Id, s.Revision, user, "viewer", null, now);
+        foreach (var invalid in new[] { now.AddMinutes(-1), now.AddMinutes(30), s.DeleteAt })
+            Throws<ArgumentException>(() => ledger.Resolve(s.Id, s.Revision, VetoDecision.Postpone, admin, "admin", null, invalid, now));
+        Check(ledger.Schedules().Single().State == RemovalState.Vetoed && ledger.Vetoes().Single().Decision == null, "invalid decision changed state");
+        var earlier = ledger.Resolve(s.Id, s.Revision, VetoDecision.Reschedule, admin, "admin", null, now.AddMinutes(30), now);
+        Check(earlier.DeleteAt == now.AddMinutes(30) && earlier.Revision == s.Revision + 1, "explicit earlier reschedule rejected");
+    });
+
     Run("execution-restart", path =>
     {
         var ledger = new VetoLedger(path);

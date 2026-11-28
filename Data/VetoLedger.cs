@@ -196,6 +196,8 @@ namespace Jellyfin.Plugin.Ratings.Data
                 if (decision == VetoDecision.Cancel ? newDeleteAt != null
                     : newDeleteAt == null || newDeleteAt.Value <= now)
                     throw new ArgumentException("A new future date is required only for a renewed removal");
+                if (decision == VetoDecision.Postpone && newDeleteAt!.Value <= schedule.DeleteAt)
+                    throw new ArgumentException("Postponement must be later than the original deletion date");
 
                 // Resolve the complete review, not one user's objection in isolation.
                 var vetoes = _data.Vetoes.Select(v => v.ScheduleId == scheduleId && v.Revision == revision

@@ -161,6 +161,10 @@ def after_restart():
     assert len(records) == 1 and same_id(field(records[0], "Id"), veto_id)
     print("PASS veto survives real Jellyfin restart", flush=True)
     resolve = "/Ratings/Vetoes/" + veto_id + "/Resolve"
+    for invalid in (future(-1), future(0.25), field(records[0], "OriginalDeleteAt")):
+        api("POST", resolve, admin, {"decision": "Postpone", "revision": rev,
+                                     "newDeleteAt": invalid}, expected=400)
+    assert len(api("GET", "/Ratings/Vetoes?status=open", admin)) == 1
     api("POST", resolve, admin, {"decision": "Postpone", "revision": rev,
                                  "newDeleteAt": future(2), "comment": "Later"})
     api("POST", resolve, admin, {"decision": "Cancel", "revision": rev}, expected=409)

@@ -16251,7 +16251,7 @@
         vetoText: function (key) {
             const de = {
                 suspended: 'Löschung ausgesetzt', submitted: 'Veto eingelegt', submitHint: 'Die Löschung bleibt bis zur Entscheidung eines Administrators ausgesetzt.', choose: 'Entscheidung auswählen', openOnly: 'Offene Vetos', all: 'Alle Vetos', submit: 'Veto einlegen', comment: 'Begründung (optional)',
-                tooLong: 'Maximal 2000 Zeichen', error: 'Vorgang fehlgeschlagen. Bitte aktualisieren.',
+                tooLong: 'Maximal 2000 Zeichen', futureDate: 'Der neue Löschtermin muss in der Zukunft liegen.', laterDate: 'Beim Verschieben muss der neue Termin nach dem ursprünglichen Löschtermin liegen.', conflict: 'Die Vormerkung wurde inzwischen geändert. Bitte Dialog neu öffnen.', error: 'Vorgang fehlgeschlagen. Bitte aktualisieren.',
                 review: 'Veto prüfen', mine: 'Meine Vetos', history: 'Veto-Historie', close: 'Schließen',
                 open: 'Offen', resolved: 'Bearbeitet', empty: 'Keine Vetos vorhanden',
                 cancel: 'Löschung aufheben', postpone: 'Löschung verschieben', reschedule: 'Erneut vormerken',
@@ -16261,7 +16261,7 @@
             };
             const en = {
                 suspended: 'Deletion suspended', submitted: 'Veto submitted', submitHint: 'Deletion remains suspended until an administrator makes a decision.', choose: 'Choose a decision', openOnly: 'Open vetoes', all: 'All vetoes', submit: 'Submit veto', comment: 'Reason (optional)',
-                tooLong: 'Maximum 2000 characters', error: 'Operation failed. Please refresh.',
+                tooLong: 'Maximum 2000 characters', futureDate: 'The new deletion date must be in the future.', laterDate: 'Postponement must be later than the original deletion date.', conflict: 'The schedule has changed. Please reopen this dialog.', error: 'Operation failed. Please refresh.',
                 review: 'Review veto', mine: 'My vetoes', history: 'Veto history', close: 'Close',
                 open: 'Open', resolved: 'Resolved', empty: 'No vetoes found',
                 cancel: 'Cancel deletion', postpone: 'Postpone deletion', reschedule: 'Schedule again',
@@ -16413,18 +16413,47 @@
                             dateLabel.textContent = self.vetoText('date');
                             const date = document.createElement('input');
                             date.type = 'datetime-local'; dateLabel.appendChild(date);
-                            const updateDate = () => { dateLabel.hidden = !decision.value || decision.value === 'Cancel'; date.required = !dateLabel.hidden; };
-                            decision.addEventListener('change', updateDate); updateDate();
+                            const error = document.createElement('div');
+                            error.className = 'ratings-veto-error'; error.setAttribute('role','alert'); error.hidden = true;
+                            const showError = message => { error.textContent = message || ''; error.hidden = !message; };
+                            const original = new Date(f(v,'originalDeleteAt')).getTime();
+                            const localMinute = ms => {
+                                const value = new Date(ms);
+                                return new Date(value.getTime() - value.getTimezoneOffset() * 60000).toISOString().slice(0,16);
+                            };
+                            const minimum = () => Math.floor(Math.max(Date.now(), decision.value === 'Postpone' ? original : 0) / 60000) * 60000 + 60000;
+                            const updateDate = () => {
+                                dateLabel.hidden = !decision.value || decision.value === 'Cancel';
+                                date.required = !dateLabel.hidden; date.disabled = dateLabel.hidden;
+                                if (!dateLabel.hidden) {
+                                    date.min = localMinute(minimum());
+                                    if (!date.value) date.value = localMinute(minimum());
+                                }
+                                showError('');
+                            };
+                            const validateDate = () => {
+                                if (decision.value === 'Cancel') return '';
+                                const ms = new Date(date.value).getTime();
+                                if (!Number.isFinite(ms) || ms <= Date.now()) return self.vetoText('futureDate');
+                                if (decision.value === 'Postpone' && ms <= original) return self.vetoText('laterDate');
+                                return '';
+                            };
+                            decision.addEventListener('change', updateDate);
+                            date.addEventListener('input', () => showError(validateDate()));
+                            date.addEventListener('invalid', () => showError(validateDate() || self.vetoText('futureDate')));
+                            updateDate();
                             const comment = document.createElement('textarea');
                             comment.placeholder = self.vetoText('comment'); comment.setAttribute('aria-label', self.vetoText('comment')); comment.maxLength = 2000;
                             const save = document.createElement('button');
                             save.type = 'submit'; save.className = 'ratings-veto-btn primary'; save.textContent = self.vetoText('save');
-                            form.append(decision,dateLabel,comment,save);
+                            form.append(decision,dateLabel,comment,error,save);
                             form.addEventListener('submit', async e => {
                                 e.preventDefault();
                                 if (!decision.value) return;
                                 const newDate = decision.value === 'Cancel' ? null : new Date(date.value);
-                                if (newDate && (!Number.isFinite(newDate.getTime()) || newDate <= new Date())) { self.showToast(self.vetoText('error')); return; }
+                                const invalid = validateDate();
+                                if (invalid) { showError(invalid); return; }
+                                showError('');
                                 if (!window.confirm(self.vetoText('confirm'))) return;
                                 save.disabled = true;
                                 try {
@@ -16432,13 +16461,17 @@
                                         method:'POST', credentials:'include', headers,
                                         body:JSON.stringify({decision:decision.value,revision:f(v,'revision'),newDeleteAt:newDate ? newDate.toISOString() : null,comment:comment.value})
                                     });
-                                    if (!reply.ok) throw new Error(reply.status);
+                                    if (!reply.ok) {
+                                        showError(self.vetoText(reply.status === 409 ? 'conflict' : 'error'));
+                                        save.disabled = false;
+                                        return;
+                                    }
                                     self.showToast(self.vetoText('done'));
                                     self.loadScheduledDeletions();
                                     if (self.mediaListState.currentTab === 'scheduled') self.loadScheduledMediaList();
                                     else self.loadMediaList(self.mediaListState.page);
                                     await load();
-                                } catch (err) { self.showToast(self.vetoText('error')); save.disabled=false; }
+                                } catch (err) { showError(self.vetoText('error')); save.disabled=false; }
                             });
                             section.appendChild(form);
                         }
