@@ -16384,20 +16384,72 @@
                         section.className = 'ratings-veto-section' + (open ? ' open' : '');
                         const heading = document.createElement('h3');
                         heading.textContent = f(v,'itemTitle');
-                        const status = document.createElement('span'); status.className = 'ratings-veto-state'; status.textContent = self.vetoText(open ? 'open' : 'resolved');
-                        const groupHeader = document.createElement('div'); groupHeader.className = 'ratings-veto-header'; groupHeader.append(heading,status);
+
+                        const status = document.createElement('span');
+                        status.className = 'ratings-veto-state';
+                        status.textContent = self.vetoText(open ? 'open' : 'resolved');
+
+                        const groupHeader = document.createElement('div');
+                        groupHeader.className = 'ratings-veto-header';
+                        groupHeader.append(heading, status);
                         section.appendChild(groupHeader);
-                        line(section, self.vetoText('original') + ': ' + new Date(f(v,'originalDeleteAt')).toLocaleString());
+
+                        const original = document.createElement('div');
+                        original.className = 'ratings-veto-original';
+                        original.textContent = self.vetoText('original') + ': ' + new Date(f(v,'originalDeleteAt')).toLocaleString();
+                        section.appendChild(original);
+
                         entries.forEach(x => {
-                            line(section, f(x,'username') + ' · ' + new Date(f(x,'requestedAt')).toLocaleString());
-                            if (f(x,'comment')) line(section, f(x,'comment'));
-                            if (f(x,'decision')) {
-                                const key = {Cancel:'cancel',Postpone:'postpone',Reschedule:'reschedule'}[f(x,'decision')];
-                                line(section, self.vetoText('decision') + ': ' + (key ? self.vetoText(key) : f(x,'decision')) + ' · ' + (f(x,'administratorName') || '') + ' · ' + new Date(f(x,'decidedAt')).toLocaleString());
-                                if (f(x,'newDeleteAt')) line(section, self.vetoText('date') + ': ' + new Date(f(x,'newDeleteAt')).toLocaleString());
-                                if (f(x,'administratorComment')) line(section, f(x,'administratorComment'));
+                            const entry = document.createElement('div');
+                            entry.className = 'ratings-veto-entry';
+
+                            const who = document.createElement('div');
+                            who.className = 'ratings-veto-requester';
+                            who.textContent = f(x,'username') + ' · ' + new Date(f(x,'requestedAt')).toLocaleString();
+                            entry.appendChild(who);
+
+                            if (f(x,'comment')) {
+                                const quote = document.createElement('div');
+                                quote.className = 'ratings-veto-quote';
+                                quote.textContent = '"' + f(x,'comment') + '"';
+                                entry.appendChild(quote);
                             }
+
+                            if (f(x,'decision')) {
+                                const key = {Cancel:'cancel',Postpone:'postpone',Reschedule:'reschedule'}[f(x,'decision')] || 'decision';
+
+                                const decisionRow = document.createElement('div');
+                                decisionRow.className = 'ratings-veto-decision-row';
+
+                                const badge = document.createElement('span');
+                                badge.className = 'ratings-veto-decision-badge ' + String(f(x,'decision') || '').toLowerCase();
+                                badge.textContent = self.vetoText(key);
+
+                                const meta = document.createElement('span');
+                                meta.className = 'ratings-veto-adminmeta';
+                                meta.textContent = (f(x,'administratorName') || '') + ' · ' + new Date(f(x,'decidedAt')).toLocaleString();
+
+                                decisionRow.append(badge, meta);
+                                entry.appendChild(decisionRow);
+
+                                if (f(x,'newDeleteAt')) {
+                                    const newDate = document.createElement('div');
+                                    newDate.className = 'ratings-veto-newdate';
+                                    newDate.textContent = self.vetoText('date') + ': ' + new Date(f(x,'newDeleteAt')).toLocaleString();
+                                    entry.appendChild(newDate);
+                                }
+
+                                if (f(x,'administratorComment')) {
+                                    const adminComment = document.createElement('div');
+                                    adminComment.className = 'ratings-veto-admincomment';
+                                    adminComment.textContent = f(x,'administratorComment');
+                                    entry.appendChild(adminComment);
+                                }
+                            }
+
+                            section.appendChild(entry);
                         });
+
                         if (admin && open) {
                             const form = document.createElement('form');
                             form.className = 'ratings-veto-form';

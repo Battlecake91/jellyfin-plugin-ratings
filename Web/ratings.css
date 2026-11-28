@@ -12273,3 +12273,135 @@ body:has(.videoPlayerContainer) #ratingsMenuToggle {
 
 .ratings-veto-error { color: #ffb0a8; background: rgba(190,50,40,.15); border: 1px solid #a94a40; border-radius: 6px; padding: 9px 12px; font-size: .9em; }
 .ratings-veto-error[hidden] { display: none !important; }
+
+
+/* veto history visual polish */
+.ratings-veto-dialog {
+    width: min(960px, calc(100vw - 48px));
+    max-height: 88vh;
+}
+
+.ratings-veto-content {
+    gap: 16px;
+}
+
+.ratings-veto-section {
+    gap: 12px;
+    padding: 22px;
+    border-radius: 14px;
+}
+
+.ratings-veto-section.open {
+    border-left: 4px solid #d9a441;
+}
+
+.ratings-veto-header {
+    align-items: flex-start;
+}
+
+.ratings-veto-state {
+    font-size: 1rem;
+    font-weight: 600;
+    color: #cfcfcf;
+}
+
+.ratings-veto-section.open .ratings-veto-state {
+    color: #efc56d;
+}
+
+.ratings-veto-original {
+    color: #d8d8d8;
+    font-size: 1.02rem;
+    margin-top: -2px;
+}
+
+.ratings-veto-entry {
+    display: grid;
+    gap: 10px;
+    padding: 18px 18px 16px;
+    border: 1px solid rgba(255,255,255,.08);
+    border-radius: 12px;
+    background: rgba(255,255,255,.025);
+}
+
+.ratings-veto-requester {
+    color: #f0f0f0;
+    font-size: 1.02rem;
+    font-weight: 500;
+}
+
+.ratings-veto-quote {
+    margin-left: 18px;
+    padding: 10px 14px;
+    border-left: 3px solid rgba(255,255,255,.18);
+    color: #d6d6d6;
+    font-style: italic;
+    line-height: 1.55;
+    background: rgba(255,255,255,.03);
+    border-radius: 0 8px 8px 0;
+}
+
+.ratings-veto-decision-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 12px;
+}
+
+.ratings-veto-decision-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 6px 12px;
+    border-radius: 999px;
+    font-size: .95rem;
+    font-weight: 700;
+    line-height: 1.2;
+    color: #fff;
+}
+
+.ratings-veto-decision-badge.cancel {
+    background: #2d8a57;
+}
+
+.ratings-veto-decision-badge.postpone {
+    background: #a7771d;
+}
+
+.ratings-veto-decision-badge.reschedule {
+    background: #2f6ea8;
+}
+
+.ratings-veto-adminmeta {
+    color: #bdbdbd;
+    font-size: .96rem;
+}
+
+.ratings-veto-newdate {
+    color: #ececec;
+    font-size: 1rem;
+    margin-left: 2px;
+}
+
+.ratings-veto-admincomment {
+    color: #d2d2d2;
+    margin-left: 2px;
+}
+
+@media (max-width: 720px) {
+    .ratings-veto-dialog {
+        width: min(100vw - 20px, 100vw);
+        padding: 16px;
+    }
+
+    .ratings-veto-section {
+        padding: 14px;
+    }
+
+    .ratings-veto-entry {
+        padding: 12px;
+    }
+
+    .ratings-veto-quote {
+        margin-left: 8px;
+    }
+}
