@@ -30,6 +30,8 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq ffmpeg
           ffmpeg -hide_banner -loglevel error -f lavfi -i color=c=black:s=320x240:r=24 -t 2 -c:v libx264 -pix_fmt yuv420p "$RUNNER_TEMP/ratings-ci/media/RatingsSynthetic.mp4"
+          cp "$RUNNER_TEMP/ratings-ci/media/RatingsSynthetic.mp4" "$RUNNER_TEMP/ratings-ci/media/RatingsProtected.mp4"
+          cp "$RUNNER_TEMP/ratings-ci/media/RatingsSynthetic.mp4" "$RUNNER_TEMP/ratings-ci/media/RatingsDisposable.mp4"
           docker run -d --name ratings-acceptance --user "$(id -u):$(id -g)" -p 127.0.0.1:18096:8096 \
             -v "$RUNNER_TEMP/ratings-ci/config:/config" \
             -v "$RUNNER_TEMP/ratings-ci/cache:/cache" \
@@ -47,6 +49,30 @@ jobs:
         run: python3 tests/integration/jellyfin_veto_acceptance.py after-restart
       - name: Verify synthetic file retained
         run: test -s "$RUNNER_TEMP/ratings-ci/media/RatingsSynthetic.mp4"
+      - name: Prepare physical removal cases
+        env:
+          RATINGS_CI_STATE: ${{ runner.temp }}/ratings-ci-state.json
+        run: python3 tests/integration/jellyfin_veto_acceptance.py prepare-physical
+      - name: Stop isolated server and age synthetic deadlines
+        run: |
+          docker stop ratings-acceptance
+          python3 tests/integration/age_synthetic_schedules.py
+      - name: Start isolated server with writable synthetic media
+        run: |
+          docker rm ratings-acceptance
+          docker run -d --name ratings-acceptance --user "$(id -u):$(id -g)" -p 127.0.0.1:18096:8096 \
+            -v "$RUNNER_TEMP/ratings-ci/config:/config" \
+            -v "$RUNNER_TEMP/ratings-ci/cache:/cache" \
+            -v "$RUNNER_TEMP/ratings-ci/media:/media" \
+            jellyfin/jellyfin:10.11.11
+      - name: Verify actual scheduled deletion
+        env:
+          RATINGS_CI_STATE: ${{ runner.temp }}/ratings-ci-state.json
+        run: |
+          python3 tests/integration/jellyfin_veto_acceptance.py verify-physical
+          test -s "$RUNNER_TEMP/ratings-ci/media/RatingsProtected.mp4"
+          test ! -e "$RUNNER_TEMP/ratings-ci/media/RatingsDisposable.mp4"
+          test -s "$RUNNER_TEMP/ratings-ci/media/RatingsSynthetic.mp4"
       - name: Collect isolated server logs
         if: always()
         run: docker logs ratings-acceptance > "$RUNNER_TEMP/ratings-ci-server.log" 2>&1

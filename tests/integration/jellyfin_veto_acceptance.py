@@ -108,7 +108,7 @@ def main():
 
     def movie():
         data = api("GET", "/Items?Recursive=true&IncludeItemTypes=Movie", admin)
-        return next((i for i in field(data, "Items") or [] if "RatingsSynthetic" in field(i, "Name")), None)
+        return next((i for i in field(data, "Items") or [] if field(i, "Name") == "RatingsSynthetic"), None)
 
     item = wait_for(movie, "synthetic movie indexed", 180)
     item_id = field(item, "Id")
@@ -180,10 +180,53 @@ def after_restart():
     print("PASS explicit decisions, stale revision and persistent history", flush=True)
 
 
+def prepare_physical():
+    # This phase only runs in the disposable CI instance, with execution still disabled.
+    admin = field(login("ratings-ci-admin"), "AccessToken")
+    viewer = field(login("ratings-ci-viewer"), "AccessToken")
+    initial = api("GET", "/Ratings/Admin/RemovalSchedules", admin)
+    assert field(initial, "ExecutionEnabled") is False
+    def indexed():
+        items = field(api("GET", "/Items?Recursive=true&IncludeItemTypes=Movie", admin), "Items")
+        return items if all(any(name in field(i, "Name") for i in items) for name in ("RatingsProtected", "RatingsDisposable")) else None
+    items = wait_for(indexed, "both physical fixtures indexed", 180)
+    cases = {}
+    for name in ("RatingsProtected", "RatingsDisposable"):
+        item = next(i for i in items if name in field(i, "Name"))
+        item_id = field(item, "Id")
+        schedule = api("POST", "/Ratings/Media/" + item_id + "/ScheduleDeletion?delayDays=1", admin)
+        cases[name] = {"itemId": item_id, "scheduleId": field(schedule, "Id")}
+        if name == "RatingsProtected":
+            result = api("POST", "/Ratings/KeepRequest/" + item_id, viewer)
+            assert field(result, "State") == "Vetoed"
+    pathlib.Path(os.environ["RATINGS_CI_STATE"]).write_text(json.dumps(cases), encoding="utf-8")
+    print("PASS physical test schedules created with worker disabled", flush=True)
+
+
+def verify_physical():
+    cases = json.loads(pathlib.Path(os.environ["RATINGS_CI_STATE"]).read_text())
+    admin = field(wait_for(lambda: login("ratings-ci-admin"), "administrator login after restart", 180), "AccessToken")
+    def complete():
+        state = api("GET", "/Ratings/Admin/RemovalSchedules", admin)
+        assert field(state, "ExecutionEnabled") is True
+        rows = field(state, "Schedules")
+        found = {name: next(r for r in rows if same_id(field(r, "Id"), case["scheduleId"]))
+                 for name, case in cases.items()}
+        assert field(found["RatingsProtected"], "State") == "Vetoed"
+        assert field(found["RatingsDisposable"], "State") != "Failed", found
+        return field(found["RatingsDisposable"], "State") == "Deleted"
+    wait_for(complete, "scheduled worker deletes only eligible synthetic movie", 240)
+    print("PASS worker completed eligible schedule and retained veto", flush=True)
+
+
 if __name__ == "__main__":
     import sys
     if sys.argv[1:] == ["after-restart"]:
         after_restart()
+    elif sys.argv[1:] == ["prepare-physical"]:
+        prepare_physical()
+    elif sys.argv[1:] == ["verify-physical"]:
+        verify_physical()
     elif not sys.argv[1:]:
         main()
     else:
