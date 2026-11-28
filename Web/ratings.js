@@ -100,7 +100,7 @@
                 qualityTab: 'Better Quality', qualityTabTitle: 'Ask for better quality',
                 qualityTabHint: 'Find a title that is already on the server and tell us what is wrong with the current copy.',
                 qualitySearchPlaceholder: 'Search the library...', qualityNoResults: 'Nothing in the library matches that.',
-                qualityAsk: 'Ask for better quality', qualityReport: 'Report quality issue', qualityWhat: 'What is wrong with the current copy?',
+                qualityAsk: 'Ask for better quality', qualityReport: 'Report quality issue', qualityNotifyNew: 'New quality report', qualityWhat: 'What is wrong with the current copy?',
                 qualityCommentPlaceholder: 'Blurry, wrong audio track, missing subtitles, out of sync...',
                 qualityCommentRequired: 'Please describe the problem.', qualityMine: 'Your requests',
                 qualityNoneYet: 'You have not asked for anything yet.', qualityNone: 'No quality requests',
@@ -5489,7 +5489,7 @@
                 const button = document.createElement('button');
                 button.type = 'button';
                 button.className = 'emby-button ratings-quality-detail-button';
-                button.style.cssText = 'display:inline-flex;align-items:center;justify-content:center;padding:.6em 1em;margin:.35em;white-space:normal;';
+                button.style.cssText = 'display:inline-flex;align-items:center;justify-content:center;padding:.6em 1em;margin:.35em;white-space:normal;background:transparent!important;color:inherit!important;border:1px solid currentColor!important;border-radius:.35em;box-shadow:none!important;';
                 button.textContent = self.t('qualityReport');
                 button.addEventListener('click', function () {
                     if (self.getItemIdFromUrl() === itemId && ApiClient.getCurrentUserId() === userId &&
@@ -5573,6 +5573,7 @@
                 if (btn && btn.isConnected) self.closeSupportDialog();
                 self.showToast(self.t('requestSubmitted'));
                 self.loadMyQualityRequests();
+                self.updateRequestBadge();
                 var input = document.getElementById('qualitySearchInput');
                 if (input) { input.value = ''; }
                 var results = document.getElementById('qualityResults');
@@ -5952,8 +5953,18 @@
                 });
                 html += '</div>';
                 tabContent.innerHTML = html;
+                if (kind === 'quality' && self._qualityNotificationTarget) {
+                    const target = self._qualityNotificationTarget;
+                    self._qualityNotificationTarget = null;
+                    const modal = document.getElementById('requestMediaModal');
+                    if (target.userId === ApiClient.getCurrentUserId() && modal && modal.classList.contains('show') &&
+                        modal.querySelector('.admin-tab.active[data-tab="quality"]') && list.some(r => r.id === target.id)) {
+                        self.openSupportDetail('quality', target.id);
+                    }
+                }
             })
             .catch(function () {
+                if (kind === 'quality') self._qualityNotificationTarget = null;
                 tabContent.innerHTML = '<div class="admin-empty">' + self.escapeHtml(self.t('errorLoading') || 'Failed to load') + '</div>';
             });
         },
@@ -6090,6 +6101,7 @@
                 self.closeSupportDialog();
                 self.renderSupportAdminTab(kind);
                 self.refreshSupportBadges();
+                if (kind === 'quality') self.updateRequestBadge();
             })
             .catch(function () {
                 if (err) err.textContent = self.t('requestFailed') || 'Request failed';
@@ -19921,8 +19933,10 @@
                 return this.checkIfAdmin().then(isAdmin => {
                     const requestsPromise = isAdmin ? this.fetchAllRequests() : this.fetchMyRequests();
                     const deletionPromise = isAdmin ? this.fetchDeletionRequests() : Promise.resolve([]);
+                    const qualityPromise = isAdmin && (self._configCache || {}).EnableQualityRequests !== false
+                        ? self.fetchAdminQualityRequests() : Promise.resolve([]);
 
-                    return Promise.all([requestsPromise, deletionPromise]).then(([requests, deletionRequests]) => {
+                    return Promise.all([requestsPromise, deletionPromise, qualityPromise]).then(([requests, deletionRequests, qualityRequests]) => {
                         if (ApiClient.getCurrentUserId() !== userId) return;
                         let count = 0;
 
@@ -19935,6 +19949,12 @@
                             count = requests.filter(r => statusOf(r) === 'pending').length;
                             count += deletionRequests.filter(r => statusOf(r) === 'pending').length;
                             self.announceNewRequests(requests);
+                            if (qualityRequests !== null) {
+                                self._qualityBadgeSnapshot = { userId: userId, count: qualityRequests.filter(r => r.status === 'open' || r.status === 'reviewing').length };
+                                self.announceNewQualityRequests(qualityRequests);
+                            }
+                            const qualitySnapshot = self._qualityBadgeSnapshot;
+                            if (qualitySnapshot && qualitySnapshot.userId === userId) count += qualitySnapshot.count;
                         } else {
                             // For users: show count of completed (done) requests they haven't seen yet
                             const doneRequests = requests.filter(r => statusOf(r) === 'done');
@@ -20036,6 +20056,51 @@
          * records what is already pending - the badge already counts those, and a stack of
          * pop-ups for old requests would be noise.
          */
+        fetchAdminQualityRequests: function () {
+            return fetch(this._supportUrl('QualityRequests'), { credentials: 'include', headers: this._supportHeaders() })
+                .then(r => r.ok ? r.json() : null)
+                .then(data => data && data.isAdmin === true && Array.isArray(data.requests) ? data.requests : null)
+                .catch(() => null);
+        },
+
+        announceNewQualityRequests: function (requests) {
+            const self = this;
+            const userId = ApiClient.getCurrentUserId();
+            const key = 'ratingsPlugin_announcedQualityRequests:' + ApiClient.serverAddress() + ':' + userId;
+            const pending = requests.filter(r => r.status === 'open' || r.status === 'reviewing');
+            const ids = pending.map(r => String(r.id));
+            const seen = self._readAnnounced(key);
+            if (Array.isArray(seen)) {
+                pending.filter(r => !seen.includes(String(r.id))).forEach(r => self.showRequestNotification({
+                    icon: '⚠', label: self.t('qualityNotifyNew'), title: r.itemName || '',
+                    detail: self.t('requestNotifyNewBy').replace('{user}', r.username || '?'),
+                    onClick: () => { if (ApiClient.getCurrentUserId() === userId) self.openQualityRequestById(String(r.id)); }
+                }));
+            }
+            self._writeAnnounced(key, ids);
+        },
+
+        openQualityRequestById: function (id) {
+            const self = this;
+            const btn = document.getElementById('requestMediaBtn');
+            const modal = document.getElementById('requestMediaModal');
+            if (!btn || !modal) return;
+            const userId = ApiClient.getCurrentUserId();
+            if (!modal.classList.contains('show')) btn.click();
+            const started = Date.now();
+            const find = () => {
+                if (ApiClient.getCurrentUserId() !== userId || !modal.classList.contains('show')) return;
+                const tab = modal.querySelector('.admin-tab[data-tab="quality"]');
+                if (tab) {
+                    tab.click();
+                    self._qualityNotificationTarget = { id: id, userId: userId };
+                    return;
+                }
+                if (Date.now() - started < 8000) setTimeout(find, 100);
+            };
+            find();
+        },
+
         announceNewRequests: function (requests) {
             const self = this;
             const KEY = 'ratingsPlugin_announcedPendingRequests';

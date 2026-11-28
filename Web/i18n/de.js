@@ -113,7 +113,7 @@ window.RatingsPluginI18n.de = {
             friendRequests: 'Anfragen', friends: 'Freunde', likes: 'Gefällt mir', noFriendsYet: 'Noch keine Freunde',
             noRatingsBeFirst: 'Noch keine Bewertungen. Sei der Erste!', noRatingsYet: 'Noch keine Bewertungen',
             offline: 'Offline', online: 'Online', otherUsers: 'Andere Benutzer', overview: 'Übersicht',
-            qualityAsk: 'Bessere Qualität anfragen', qualityReport: 'Qualitätsmeldung',
+            qualityAsk: 'Bessere Qualität anfragen', qualityReport: 'Qualitätsmeldung', qualityNotifyNew: 'Neue Qualitätsmeldung',
             qualityCommentPlaceholder: 'Unscharf, falsche Tonspur, fehlende Untertitel, nicht synchron...',
             qualityCommentRequired: 'Bitte beschreibe das Problem.', qualityMine: 'Deine Anfragen',
             qualityNoResults: 'Nichts in der Bibliothek passt dazu.', qualityNone: 'Keine Qualitätsanfragen',

@@ -27,3 +27,21 @@ function reset() {
   ({ page, plugin } = reset()); await method.call(plugin, 'movie'); user = 'other'; page.button.click(); assert.equal(opens.length, 0);
   console.log('PASS quality detail entry');
 })().catch(error => { console.error(error); process.exitCode = 1; });
+
+// Quality notices share the existing request notification mechanism and are user/server scoped.
+const noticeStart = source.indexOf('        announceNewQualityRequests: function');
+const noticeEnd = source.indexOf('        openQualityRequestById: function', noticeStart);
+const noticeMethod = vm.runInNewContext('({' + source.slice(noticeStart, noticeEnd) + '})', { ApiClient: { getCurrentUserId: () => user, serverAddress: () => 'http://test' } }).announceNewQualityRequests;
+{
+  const storage = new Map(); const notices = []; const opened = [];
+  const plugin = { _readAnnounced: k => storage.get(k) || null, _writeAnnounced: (k, ids) => storage.set(k, ids), t: k => k === 'requestNotifyNewBy' ? 'By {user}' : k, showRequestNotification: n => notices.push(n), openQualityRequestById: id => opened.push(id) };
+  const previousUser = user; user = 'admin'; noticeMethod.call(plugin, []);
+  const report = { id: 'report', status: 'open', itemName: 'Movie', username: 'viewer' };
+  noticeMethod.call(plugin, [report]); noticeMethod.call(plugin, [report]);
+  assert.equal(notices.length, 1); assert.equal(notices[0].title, 'Movie'); assert.equal(notices[0].detail, 'By viewer');
+  notices[0].onClick(); assert.deepEqual(opened, ['report']);
+  user = 'other'; notices[0].onClick(); assert.equal(opened.length, 1);
+  noticeMethod.call(plugin, [report]); assert.equal(notices.length, 1);
+  user = previousUser;
+  console.log('PASS quality notifications');
+}
