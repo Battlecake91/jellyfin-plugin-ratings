@@ -1,0 +1,50 @@
+# Entwicklungs-TODO
+
+Stand: 2026-11-28. Basis: Upstream v1.0.400.0 (9870d3f0837827fa7ec206f5889bffd2aced9e2b), Jellyfin 10.11.11. Entwicklungsregeln: ../../AGENTS.md.
+
+Alle folgenden Funktionen sind offen, sofern nicht ausdrücklich anders angegeben.
+
+## VETO-01 — Persistentes Veto-System
+
+- [ ] Ein einzelnes Veto stoppt die geplante Löschung bis zur expliziten administrativen Entscheidung; keine Abstimmung oder Schwellwertanzeige.
+- [ ] Veto-Historie mit Vormerkungs-ID, Medien-ID, Titel, Benutzer-ID und Name, Zeitstempel, ursprünglichem Termin, optionalem Kommentar, Status, Entscheidung, Administrator, Entscheidungszeitpunkt, optionalem Admin-Kommentar und ggf. neuem Termin dauerhaft erhalten.
+- [ ] Admin kann aufheben, verschieben oder ausdrücklich mit neuem Termin erneut vormerken; Historie bleibt erhalten.
+- [ ] Gemeinsame konsistente Persistenz, Legacy-Migration und Synchronisation aller konkurrierenden Lösch-/Veto-Übergänge; keine automatische Freigabe durch Fristablauf.
+- [ ] Bestehende Ratings-Oberfläche und API erweitern, eigene Vetos für Benutzer und offene/bearbeitete Vetos für Admins verfügbar machen. Bestehende Routen für Backup-Cockpit möglichst kompatibel halten.
+- [ ] Regressionstests, isolierte Abnahme, Deployment-/Rollback-Dokumentation und vollständige API-Übergabe.
+
+## QUALITY-01 — Qualitätsmeldungen direkt am Medium
+
+Betreiberbefund: Eine Funktion für bessere Qualitätsanfragen existiert, ihr Einstieg ist jedoch nicht auffindbar. Die bekannte Ticketübersicht befindet sich unter „Neue Medien anfordern“. Die bestehende Implementierung und tatsächlichen Einstiegspunkte sind noch zu untersuchen.
+
+- [ ] Bestehendes QualityRequest-Datenmodell, API, Konfiguration, Berechtigungen und Benutzer-/Admin-Oberfläche im exakten Versionsstand prüfen; vorhandene Funktionen wiederverwenden.
+- [ ] Auf der Film-Detailseite einen gut sichtbaren Einstieg „Qualitätsmeldung“ anbieten, entweder direkt als Button oder im Drei-Punkte-Kontextmenü. Direkter Button bevorzugt, sofern sauber in Jellyfin integrierbar; endgültige Platzierung bei UI-Abnahme abstimmen.
+- [ ] Eingabedialog für eine frei formulierte Beschreibung des Problems (z. B. „Untertitel fehlen“, schlechte Bildqualität, falsche Tonspur). Nicht auf Auflösungs-Upgrades beschränken.
+- [ ] Medienbezug automatisch aus der geöffneten Detailseite übernehmen; Benutzeridentität aus Jellyfin-Authentifizierung ableiten.
+- [ ] Meldung im vorhandenen Ticketsystem des Plugins sichtbar und administrativ bearbeitbar machen, mit erkennbarem Medienbezug und Unterscheidung von normalen Medienanfragen. Keine parallele Ticketverwaltung aufbauen.
+- [ ] Erfolgs-/Fehlerfeedback, Berechtigungen, Persistenz, deutsche Übersetzung, UI-Stil und Regressionstests prüfen.
+
+Abnahme: Ein normaler Benutzer öffnet einen Film, findet den Einstieg ohne Suche in anderen Menüs, meldet fehlende Untertitel und erhält eine Bestätigung. Der Administrator findet und bearbeitet die Meldung in der bestehenden Ticketübersicht.
+
+## PERF-01 — „Neueste Medien“ beschleunigen
+
+Betreiberbefund: Neue Medien werden gemeldet, aber beim Öffnen der Übersicht dauert es etwa 10–15 Sekunden bis zur Anzeige. Das beeinträchtigt den praktischen Nutzen. Ursache bislang nicht gemessen.
+
+- [ ] Klick bis erste sichtbare Inhalte und bis vollständige Anzeige im Live-Bestand messen; kalte und warme Aufrufe unterscheiden.
+- [ ] Client-/Server-Timing, Netzwerkaufrufe, Backend-Abfragen, Metadaten-/Bildabrufe und Rendering untersuchen; redundante Anfragen, N+1-Abfragen und blockierende Schritte identifizieren.
+- [ ] Engpass gezielt beheben, z. B. durch gebündelte Abfragen, begrenzte initiale Datenmenge, geeigneten Cache oder progressive Anzeige, sofern Messungen dies rechtfertigen.
+- [ ] Bestehende Benachrichtigungen, Sortierung, Aktualität und benutzerspezifische Bibliotheksberechtigungen erhalten; keine ungeprüfte globale Cache-Freigabe.
+- [ ] Ladezustand sinnvoll darstellen; keine rein kosmetische Lösung ohne tatsächliche Beschleunigung.
+- [ ] Vorher-/Nachher-Messungen bei vergleichbarem Bestand und Regressionstests dokumentieren.
+
+Vorgeschlagenes Abnahmeziel (noch abzustimmen): erste nutzbare Medienanzeige innerhalb von 1–2 Sekunden im üblichen Betrieb; tatsächliche Messbedingungen und Restlatenz dokumentieren.
+
+## ARCHIVE-01 — Spätere Archivierungsfreigabe (zurückgestellt)
+
+- [ ] Architektur-Erweiterungspunkt für externe verbindliche Freigabe vor produktiver Entfernung ausdrücklich archivierter Medien erhalten.
+- [ ] Fehlende oder nicht erreichbare Freigabe darf keine Archivlöschung autorisieren.
+- [ ] Vollständige Integration erst in separatem Auftrag mit Backup-Cockpit; keine Änderungen an dessen Repository in diesem Projekt.
+
+## Status
+
+Fork, Feature-Branch, AGENTS.md und README-Hinweis sind angelegt. Funktionale Implementierung, Tests und Deployment der oben aufgeführten Aufgaben stehen aus. Reihenfolge weiterer Features wird mit dem Betreiber abgestimmt.
